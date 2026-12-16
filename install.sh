@@ -44,7 +44,7 @@ else
         esac
 fi
 
-if command -v "opencode v2" >/dev/null 2>&1; then
+if command -v "opencode2" >/dev/null 2>&1; then
         echo "opencode v2 is already installed"
 else
         read -p "Do you want to install opencode v2? (y/N): " response
