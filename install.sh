@@ -62,9 +62,17 @@ fi
 if command -v "herdr-app" >/dev/null 2>&1; then
 	echo "herdr-app is installed"
 else
-	echo "install herdr-app and herdr-core"
-	curl -fsSL https://releases.herdr.dev/app/install.sh | sh
-	cp -f herdr/keys.json ~/.config/herdr-app/keys.json
+        read -p "Do you want to install herdr? (y/N): " response
+        case "$response" in
+                [yY][eE][sS]|[yY])
+			echo "install herdr-app and herdr-core"
+			curl -fsSL https://releases.herdr.dev/app/install.sh | sh
+			cp -f herdr/keys.json ~/.config/herdr-app/keys.json
+                        ;;
+                *)
+                        echo "Skipping herdr installation."
+                        ;;
+        esac
 fi
 
 if command -v "ollama" >/dev/null 2>&1; then
