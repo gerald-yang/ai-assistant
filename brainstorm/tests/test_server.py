@@ -217,6 +217,32 @@ class Server(unittest.TestCase):
         self.start()
         self.assertIn(f"already running on {self.url}", self.cli("server", "start"))
 
+    def test_rename(self):
+        session_id = self.new(topic="A very long\nfirst message " * 9, seats=["codex"])["id"]
+        path = f"/sessions/{session_id}"
+        out = self.cli("rename", session_id, "Cache", "X")
+        self.assertEqual(out, f"{session_id} is now called: Cache X\n")
+        self.assertEqual(self.call("GET", path)["topic"], "Cache X")
+        self.assertIn("  Cache X\n", self.cli("list"))
+        first = self.call("GET", path + "/messages")[0]["text"]
+        self.assertTrue(first.startswith("A very long\nfirst message"))
+        for bad in ("  \n ", "x" * 201):
+            self.assertEqual(self.status_of("PATCH", path, {"topic": bad}), 409)
+        with self.request("GET", path + "/export") as response:
+            self.assertTrue(response.read().decode().startswith("# Cache X\n"))
+        self.cli("kill", session_id)
+        self.assertIn("called: Stopped one", self.cli("rename", session_id, "Stopped one"))
+        self.stop()
+        self.assertIn("called: No server", self.cli("rename", session_id, "No server"))
+        self.start()
+        self.assertEqual(self.call("GET", path)["topic"], "No server")
+        self.assertEqual(self.call("POST", path + "/resume")["topic"], "No server")
+        # Named before the first message: that message doesn't change it.
+        path = f"/sessions/{self.new(seats=['codex'])['id']}"
+        self.call("PATCH", path, {"topic": "Named first"})
+        self.call("POST", path + "/messages", {"text": "hello"})
+        self.assertEqual(self.call("GET", path)["topic"], "Named first")
+
     def test_finish(self):
         path = f"/sessions/{self.new(topic='Cache X?', seats=['codex'])['id']}"
         self.assertEqual(self.call("POST", path + "/finish")["state"], "finishing")

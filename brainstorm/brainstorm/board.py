@@ -30,6 +30,7 @@ COMMANDS = {
     "/summarize": "a summary for you; /summarize share sends it to the models too",
     "/done": "finish: the chair's summary and the whole chat go into a file; "
              "/done nosummary skips the summary",
+    "/rename": "/rename New title: only the title changes, not the discussion",
     "/help": "this list",
     "/exit": "close the board; the discussion carries on",
 }
@@ -270,6 +271,13 @@ class Board(App):
             self.send("/messages", {"text": text}, draft=message.text)
             prompt.clear()
             return
+        if word == "/rename":
+            if not rest:
+                self.notify("Put the new title after it: /rename New title", severity="warning")
+                return
+            self.send("", {"topic": " ".join(rest)}, draft=message.text, method="PATCH")
+            prompt.clear()
+            return
         if word not in COMMANDS or (rest and rest != [OPTIONS.get(word)]):
             self.notify(f"No such command: {text[:60]}. /help lists them. "
                         "To send it as a message, put a space in front.", severity="warning")
@@ -291,9 +299,9 @@ class Board(App):
             self.send(word)
 
     @work(thread=True)
-    def send(self, path, body=None, draft=None):
+    def send(self, path, body=None, draft=None, method="POST"):
         try:
-            self.client.call("POST", f"/sessions/{self.session['id']}{path}", body)
+            self.client.call(method, f"/sessions/{self.session['id']}{path}", body)
         except BoardError as e:
             self.call_from_thread(self.refused, str(e), draft)
 

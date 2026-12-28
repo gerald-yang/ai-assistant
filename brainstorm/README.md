@@ -17,6 +17,7 @@ The models open in tabs beside it. Type a topic, and they discuss it until they 
 | `/next` | Don't wait any longer: end this round, or start another |
 | `/summarize` | A summary for you. `/summarize share` sends it to the models too |
 | `/done` | Finish. The chair writes a summary, and it goes into a file above the whole discussion. `/done nosummary` skips the summary |
+| `/rename New title` | Change the title, for instance when the first message was long. The discussion isn't affected |
 | Ctrl+G | Open the tab of a model that needs you |
 | `/exit`, or Ctrl+Q | Close the board. The discussion carries on |
 
@@ -30,6 +31,7 @@ The models open in tabs beside it. Type a topic, and they discuss it until they 
 
 ```sh
 brainstorm list              # the running sessions; --all for the others too
+brainstorm rename ID Title   # change a session's title
 brainstorm kill ID           # end a running session, or remove one that isn't running
 ```
 
@@ -48,6 +50,7 @@ brainstorm web --link        # to sign in a device that has to
 This opens the board in your browser, and shows the address and a QR code for your phone or another computer on your Tailscale network. It can do what the terminal board does: start, follow, resume and finish a brainstorm, and take part in it. Both can be open on the same session.
 
 - Enter sends and Shift+Enter starts a new line; on a phone Enter starts a new line and the button sends. The terminal board's commands, like `/summarize share`, work in the message box too.
+- Click or tap the title to change it.
 - A session started here opens its models in a Herdr space of its own. If a model needs you, for instance to sign in, the page says so, but you answer in its Herdr tab.
 
 
@@ -101,6 +104,7 @@ curl -H "$auth" $api/sessions/ID/export             # the final file's text, at 
 - **summarize** asks the chair for a summary only you see. `{"share": true}` sends it to the models too.
 - **finish** has the chair write the final summary, saves the file and ends the models. `{"summary": false}` saves it without asking the chair.
 - **kill** ends the models without a summary or a file. `DELETE $api/sessions/ID` removes a session that isn't running.
+- `PATCH $api/sessions/ID` with `{"topic": "…"}` changes a session's title, which only people see.
 - **resume** takes up a session that was killed or whose server stopped.
 
 A session pauses and waits for you with one of these reasons: `topic`, `concluded`, `question`, `round_limit`, `stopped`, `resumed` or `error`.

@@ -223,6 +223,18 @@ def confirm_removal(session, sure):
     return None
 
 
+def cmd_rename(args):
+    from .client import Client, Unreachable
+    session, title = Session.open(args.id), " ".join(args.text)
+    try:
+        title = Client().call("PATCH", f"/sessions/{session.id}", {"topic": title})["topic"]
+    except Unreachable:
+        with LogWriter(session):  # as in kill
+            session.rename(title)
+            title = session.info["topic"]
+    print(f"{session.id} is now called: {title}")
+
+
 def cmd_web(args):
     from .client import Client
     try:
@@ -309,6 +321,11 @@ def build_parser():
     ending.add_argument("-y", "--yes", action="store_true",
                         help="don't ask before removing a chat that isn't saved in a file")
     ending.set_defaults(run=cmd_kill)
+
+    rename = commands.add_parser("rename", help="give a session another title")
+    rename.add_argument("id", metavar="ID", help="as `brainstorm list --all` shows it")
+    rename.add_argument("text", nargs="+", metavar="TITLE")
+    rename.set_defaults(run=cmd_rename)
 
     web = commands.add_parser("web", help="open the web board, here or on your phone")
     web.add_argument("--no-open", action="store_true", help="only show the links")

@@ -43,6 +43,7 @@ class StubClient:
     def __init__(self):
         self.events = queue.Queue()
         self.calls = []
+        self.methods = []
         self.followed = []
         self.down = False
         self.refuse = None
@@ -65,6 +66,7 @@ class StubClient:
         if method == "GET":
             return self.entries
         self.calls.append((path.removeprefix("/sessions/s1"), body))
+        self.methods.append(method)
         if self.refuse:
             raise BoardError(self.refuse)
 
@@ -134,6 +136,15 @@ class BoardTest(unittest.IsolatedAsyncioTestCase):
             await self.type(text)
             self.assertEqual(self.app.query_one(board.Prompt).text, text)
         self.assertEqual(self.client.calls, [])
+
+    async def test_rename(self):
+        await self.type("/rename")
+        self.assertEqual(self.client.calls, [])
+        await self.type("  A shorter   title")
+        await self.until(lambda: self.client.calls == [("", {"topic": "A shorter title"})])
+        self.assertEqual(self.client.methods, ["PATCH"])
+        await self.show(entry(1, "human", "hi"), topic="A shorter title")
+        self.assertIn("brainstorm · A shorter title", self.text("#title"))
 
     async def test_exit(self):
         await self.type("/quit")  # its old name

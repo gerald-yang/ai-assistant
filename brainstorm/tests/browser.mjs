@@ -94,8 +94,8 @@ async function tapInto(id) {
     await send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
   }
 }
-async function key(name, modifiers = 0) {
-  const press = { key: name, code: name, windowsVirtualKeyCode: 13, modifiers, text: "\r" };
+async function key(name, modifiers = 0, code = 13) {
+  const press = { key: name, code: name, windowsVirtualKeyCode: code, modifiers, text: code === 13 ? "\r" : "" };
   await send("Input.dispatchKeyEvent", { type: "keyDown", ...press });
   await send("Input.dispatchKeyEvent", { type: "keyUp", ...press });
 }
@@ -158,7 +158,22 @@ try {
     await shot(`long-${width}`);
     await goTo("#/");
   }
+  // Its title can be changed, also while it isn't running.
   await size(390, 780, true);
+  await goTo(`#/s/${given.long}`);
+  await check("the title is there", `${inView("topic")} && ${inView("edit")}`);
+  await tapInto("edit");
+  await check("it turns into a box", `document.activeElement.id === "title" && ${inView("title")} && !${visible("topic")}`);
+  await send("Input.insertText", { text: "Never mind" });
+  await key("Escape", 0, 27);
+  await check("Esc leaves it", `${text("topic")}.startsWith("A review of my patch") && !${visible("title")}`);
+  await tapInto("topic");
+  await send("Input.insertText", { text: "My patch" });
+  await shot("phone-rename");
+  await key("Enter");
+  await check("Enter renames it, in the list too",
+    `${text("topic")} === "My patch" && document.getElementById("session-list").textContent.includes("My patch")`);
+  await check("the first message stays", `${text("entries")}.includes("A review of my patch")`);
 
   // Taking part, first from the phone.
   await goTo(`#/s/${given.running}`);
@@ -229,7 +244,7 @@ try {
   await send("Input.insertText", { text: "/help" });
   await key("Enter");
   await check("/help lists the commands", `document.querySelector(".help").innerText.includes("/summarize share")
-    && document.querySelectorAll(".help dt").length === 5 && ${atEnd}
+    && document.querySelectorAll(".help dt").length === 6 && ${atEnd}
     && document.getElementById("message").value === "" && ${text("trouble")} === ""`);
   await shot("help");
   await size(390, 780, true);
@@ -238,6 +253,11 @@ try {
   await sleep(300);
   await check("/help isn't sent to anyone", `document.querySelectorAll(".entry").length === window.before
     && ${text("hint")}.startsWith("Stopped")`);
+  await send("Input.insertText", { text: "/rename Caching the results" });
+  await key("Enter");
+  await check("/rename changes the title", `${text("topic")} === "Caching the results"
+    && document.getElementById("message").value === "" && ${text("trouble")} === ""
+    && document.querySelectorAll(".entry").length === window.before`);
   await send("Input.insertText", { text: "a draft" });
   await tapInto("summarize");
   await check("a summary only for me", `${text("entries")}.includes("only you saw this")`);
@@ -296,7 +316,7 @@ try {
 
   await size(1200, 800);
   await goTo(`#/s/${given.running}`);
-  await check("back to the discussion", `${text("topic")}.includes("cache") && ${visible("composer")}`);
+  await check("back to the discussion", `${text("topic")}.includes("Caching") && ${visible("composer")}`);
   process.kill(given.server, "SIGTERM");
   await check("it says when the server is gone", `${text("hint")}.includes("isn't answering")`);
   results["no errors on the page"] = !problems.length || problems.join("\n");

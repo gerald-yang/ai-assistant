@@ -27,6 +27,7 @@ from pathlib import Path
 HUMAN = "human"
 RESERVED = {HUMAN, "all", "system"}
 MAX_POST_BYTES = 256 * 1024
+MAX_TITLE = 200
 # The commands for models; the others are for the person.
 SEAT_COMMANDS = ("read", "post", "vote", "continue", "propose", "ask-human", "summary")
 SEAT_KINDS = {"message", "pass", "vote"}
@@ -124,6 +125,15 @@ class Session:
     def update(self, **changes):
         self.info.update(changes)
         write_atomic(self.path / "session.json", json.dumps(self.info, indent=2) + "\n")
+
+    def rename(self, title):
+        """Change what the session is called. The discussion doesn't use it."""
+        title = " ".join(title.split())
+        if not title:
+            raise BoardError("the new title is empty")
+        if len(title) > MAX_TITLE:
+            raise BoardError(f"a title can have up to {MAX_TITLE} characters")
+        self.update(topic=title)
 
     def delete(self):
         """Remove the session with its chat. A saved final file is elsewhere and stays."""

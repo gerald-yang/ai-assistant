@@ -47,6 +47,10 @@ class NewSession(BaseModel):
     space: str | None = None  # a Herdr space's id; none: a new space
 
 
+class Rename(BaseModel):
+    topic: str
+
+
 class NewMessage(BaseModel):
     text: str
 
@@ -338,6 +342,17 @@ def create_app(board, token, urls):
         if session_id in board.live:
             return board.live[session_id].snapshot()
         return stored(Session.open(session_id))
+
+    @api.patch("/sessions/{session_id}")
+    async def rename(session_id: str, new: Rename):
+        """Change a session's title. The models don't see it."""
+        if live := board.live.get(session_id):
+            live.run.session.rename(new.topic)
+            live.publish()
+            return live.snapshot()
+        session = Session.open(session_id)
+        session.rename(new.topic)
+        return stored(session)
 
     @api.get("/sessions/{session_id}/messages")
     async def get_messages(session_id: str, after: int = Query(0, ge=0)):

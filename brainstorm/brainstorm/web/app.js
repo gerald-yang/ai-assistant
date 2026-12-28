@@ -35,6 +35,7 @@ const HELP = {
   "/next": "don't wait any longer: end this round, or start another",
   "/summarize": "a summary for you; /summarize share sends it to the models too",
   "/done": "finish: the chair's summary and the whole chat go into a file; /done nosummary skips the summary",
+  "/rename": "/rename New title: only the title changes, not the discussion",
   "/help": "this list",
 };
 const LIST_EVERY = 5000;
@@ -55,8 +56,8 @@ async function call(path, options) {
   throw new Refused(response.status, typeof detail === "string" ? detail : `error ${response.status}`);
 }
 
-const post = (path, body = {}) =>
-  call(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+const post = (path, body = {}, method = "POST") =>
+  call(path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
 function el(tag, name, ...children) {
   const node = document.createElement(tag);
@@ -155,6 +156,7 @@ const board = {
     this.id = id;
     this.last = 0;
     this.pinned = true;
+    editTitle(false);
     $("message").value = this.drafts.get(id) ?? "";
     this.trouble("");
     $("entries").replaceChildren();
@@ -267,11 +269,12 @@ const board = {
   },
 
   show(s) {
-    if (this.session && String(status(s)) !== String(status(this.session))) refreshList();
+    const before = this.session;
+    if (before && (s.topic !== before.topic || String(status(s)) !== String(status(before)))) refreshList();
     this.session = s;
     const topic = oneLine(s.topic) || "No topic yet";
     $("top").hidden = $("bottom").hidden = false;
-    $("topic").textContent = $("topic").title = topic;
+    $("topic").textContent = topic;
     document.title = `${s.running && s.state === "waiting" ? "● " : ""}${topic} · brainstorm`;
     $("phase").textContent = [s.round ? `Round ${s.round} of ${s.round_limit}` : "", phase(s)]
       .filter(Boolean).join(" · ");
@@ -314,13 +317,13 @@ const board = {
   },
 
   // Returns whether it worked. What went wrong shows above the message box.
-  async act(path, body) {
+  async act(path, body, method) {
     const id = this.id;
     this.trouble("");
     try {
-      const answer = await post(`${this.path}${path}`, body);
+      const answer = await post(`${this.path}${path}`, body, method);
       // The stream says the same, but may be on its way back.
-      if (this.id === id && answer?.seats) this.show(answer);
+      if (this.id === id && answer?.topic !== undefined) this.show(answer);
       return true;
     } catch (error) {
       if (this.id === id) {
@@ -347,7 +350,11 @@ const board = {
     if (!text || $("send").disabled) return;
     // A command is a line of its own; with a space in front it's a message.
     let request = ["/messages", { text }];
-    if (/^\/[a-z]+(\s+[a-z]+)?\s*$/.test(typed)) {
+    if (/^\/rename(\s|$)/.test(typed)) {
+      const topic = oneLine(text.slice("/rename".length));
+      if (!topic) return this.trouble("Put the new title after it: /rename New title");
+      request = ["", { topic }, "PATCH"];
+    } else if (/^\/[a-z]+(\s+[a-z]+)?\s*$/.test(typed)) {
       const command = text.split(/\s+/).join(" ");
       if (command === "/help") {
         this.trouble("");
@@ -453,6 +460,30 @@ $("message").onkeydown = (event) => {
 $("composer").onsubmit = (event) => {
   event.preventDefault();
   board.send();
+};
+
+// The title turns into a box while it is changed. Enter or leaving it saves, Esc doesn't.
+function editTitle(on) {
+  if (on) $("title").value = oneLine(board.session.topic);
+  $("rename").hidden = !on;
+  $("topic").hidden = $("edit").hidden = on;
+  if (on) $("title").select();
+}
+
+async function saveTitle() {
+  if ($("rename").hidden) return;
+  const topic = oneLine($("title").value);
+  const changed = topic && topic !== oneLine(board.session.topic);
+  editTitle(false); // which leaves the box, and so comes back here
+  if (changed) await board.act("", { topic }, "PATCH");
+}
+
+$("topic").onclick = $("edit").onclick = () => editTitle(true);
+$("title").onblur = saveTitle;
+$("title").onkeydown = (event) => { if (event.key === "Escape") editTitle(false); };
+$("rename").onsubmit = (event) => {
+  event.preventDefault();
+  saveTitle();
 };
 
 function button(id, action) {

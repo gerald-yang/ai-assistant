@@ -30,7 +30,12 @@
   <main id="board">
     <header id="top" hidden>
       <a id="back" class="back" href="#/" aria-label="All sessions">‹</a>
-      <div><h2 id="topic"></h2><p id="phase"></p></div>
+      <div id="heading">
+        <h2><button id="topic" type="button" title="Rename"></button></h2>
+        <form id="rename" hidden><input id="title" aria-label="Title" maxlength="200" autocomplete="off" enterkeyhint="done"></form>
+        <p id="phase"></p>
+      </div>
+      <button id="edit" type="button" aria-label="Rename">✎</button>
     </header>
     <div id="log" tabindex="0" aria-label="Discussion"><div id="entries"></div></div>
     <button id="newest" type="button" hidden>New messages ↓</button>
