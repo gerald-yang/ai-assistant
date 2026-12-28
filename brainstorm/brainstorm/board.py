@@ -13,6 +13,11 @@ from .client import Client, Unreachable
 from .export import clean, label
 from .store import BoardError
 
+# With smooth scrolling, Textual relies on the terminal to report its size in band
+# and ignores the usual signal. hc says it does that but doesn't, so after a resize
+# the board stayed at its old size. Textual reads this when it's imported.
+os.environ["TEXTUAL_SMOOTH_SCROLL"] = "0"
+
 try:
     from rich.text import Text
     from textual import work

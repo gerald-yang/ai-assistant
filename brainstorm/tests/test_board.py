@@ -3,12 +3,20 @@
     ~/.local/share/brainstorm/venv/bin/python -m unittest discover -s brainstorm/tests
 """
 
+import fcntl
 import importlib.util
 import json
+import os
+import pty
 import queue
+import re
+import select
+import struct
 import subprocess
 import sys
 import tempfile
+import termios
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -260,6 +268,47 @@ class BoardTest(unittest.IsolatedAsyncioTestCase):
         await self.pilot.pause(0.05)
         await self.show(entry(40, "codex", "one more"))
         self.assertLess(log.scroll_y, 5)
+
+
+class InATerminal(unittest.TestCase):
+    def test_fills_the_terminal_after_a_resize(self):
+        """hc says it reports sizes in band (mode 2048), but only sends the signal."""
+        master, slave = pty.openpty()
+        self.addCleanup(os.close, master)
+
+        def resize(rows, cols):
+            fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+
+        def drawn(width, seconds=10):
+            """Wait until the message box is this wide."""
+            output, end = b"", time.monotonic() + seconds
+            while time.monotonic() < end:
+                if select.select([master], [], [], 0.1)[0]:
+                    new = os.read(master, 65536)
+                    output += new
+                    if b"\x1b[?2048$p" in new:
+                        os.write(master, b"\x1b[?2048;2$y")
+                if width - 2 in map(len, re.findall("▔+", output.decode(errors="ignore"))):
+                    return True
+            return False
+
+        resize(24, 80)
+        # As the command does it: the board is what imports Textual.
+        code = ("import fcntl, sys, termios; fcntl.ioctl(0, termios.TIOCSCTTY, 0); "
+                "sys.path.insert(0, '..'); import brainstorm.board; import test_board as t; "
+                "t.board.Board(t.StubClient(), t.snapshot()).run()")
+        env = {k: v for k, v in os.environ.items() if k not in ("TEXTUAL_SMOOTH_SCROLL", "COLUMNS", "LINES")}
+        child = subprocess.Popen([sys.executable, "-c", code], cwd=Path(__file__).parent,
+                                 env={**env, "TERM": "xterm-256color"},
+                                 stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
+        os.close(slave)
+        self.addCleanup(child.wait)
+        self.addCleanup(child.kill)
+        self.assertTrue(drawn(80))
+        drawn(0, seconds=0.5)  # time to take in the terminal's answer
+        for rows, cols in ((40, 120), (30, 100)):
+            resize(rows, cols)
+            self.assertTrue(drawn(cols), f"still not {cols} wide")
 
 
 class Starting(unittest.TestCase):
