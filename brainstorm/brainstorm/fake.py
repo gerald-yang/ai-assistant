@@ -16,7 +16,7 @@ CLI = Path(__file__).resolve().parents[1] / "bin" / "brainstorm"
 
 
 class FakeDriver:
-    def __init__(self, session, members, think=None):
+    def __init__(self, session, members, space=None, think=None):
         self.think = float(os.environ.get("BRAINSTORM_FAKE_DELAY", 1)) if think is None else think
         self.session = session
         self.turns = {}  # name -> the event that cancels its turn

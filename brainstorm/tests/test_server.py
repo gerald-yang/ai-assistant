@@ -2,6 +2,7 @@
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -36,8 +37,8 @@ class Server(unittest.TestCase):
         self.url = json.loads((self.home / "server.json").read_text())["url"]
         self.token = (self.home / "token").read_text()
 
-    def stop(self):
-        self.server.terminate()
+    def stop(self, how=signal.SIGTERM):
+        self.server.send_signal(how)
         output = self.server.communicate(timeout=10)[0]
         self.assertEqual(output, "")
 
@@ -123,12 +124,22 @@ class Server(unittest.TestCase):
                                 capture_output=True, text=True, timeout=20)
         self.assertIn("already running", second.stderr)
 
+    def test_every_way_of_stopping_cleans_up(self):
+        for how in (signal.SIGINT, signal.SIGTERM):
+            self.stop(how)
+            self.assertEqual(self.server.returncode, 0)
+            self.assertFalse((self.home / "server.json").exists())
+            self.start()
+
     def test_restart_keeps_the_chat(self):
         path = f"/sessions/{self.new(topic='hello')['id']}"
         with self.request("GET", path + "/events"):  # an open stream must not hold up the exit
             started = time.monotonic()
-            self.stop()
+            self.stop(signal.SIGHUP)  # what closing its terminal sends
             self.assertLess(time.monotonic() - started, 5)
+        self.assertFalse((self.home / "server.json").exists())
+        [stored] = (self.home / "sessions").glob("*/session.json")
+        self.assertEqual(json.loads(stored.read_text())["state"], "suspended")
         self.start()
         self.assertEqual(self.call("GET", path)["state"], "suspended")
         self.assertEqual(self.call("GET", path + "/messages")[0]["text"], "hello")

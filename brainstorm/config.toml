@@ -1,5 +1,9 @@
-# Defaults for brainstorm. Not read yet: the launcher that uses it comes in step 3.
+# Defaults for brainstorm. Your own go in ~/.config/brainstorm/config.toml.
+#
 # effort defaults to "high"; without a model, the CLI's own default is used.
+# argv is just the command: brainstorm adds the effort, the model, and the flags
+# that let claude, codex, agy and opencode read the project but not change it.
+# Any other CLI runs as it is, with effort_args = ["--flag", "{effort}"] if you set it.
 
 max_rounds   = 6
 turn_timeout = 300              # seconds
@@ -12,25 +16,25 @@ listen = "127.0.0.1:7788"
 [chair]
 name   = "chair"
 effort = "high"
-argv   = ["claude", "--allowedTools=Bash(brainstorm *),Read,Grep,Glob"]
+argv   = ["claude"]
 
 [[seat]]
 name   = "claude"
 effort = "high"
-argv   = ["claude", "--allowedTools=Bash(brainstorm *),Read,Grep,Glob"]
+argv   = ["claude"]
 
 [[seat]]
 name   = "codex"
 effort = "high"
-argv   = ["codex", "--no-daemon", "-s", "workspace-write", "-a", "never", "-C", "{seat_dir}"]
+argv   = ["codex"]
 
 [[seat]]
 name   = "agy"
 effort = "high"
-argv   = ["agy", "--no-server"]
+argv   = ["agy"]
 
 [[seat]]
 name   = "opencode"
 model  = "openrouter/qwen/qwen4-35b-a3b"
 effort = "high"
-argv   = ["opencode", "--standalone"]
+argv   = ["opencode"]

@@ -2,11 +2,11 @@
 
 Several models and you, discussing a topic on one board in Herdr.
 
-**Status:** step 2 of 5. The server runs whole discussions, but only with scripted seats. Real models come in step 3.
+**Status:** step 3 of 5. The server runs whole discussions with real models in Herdr tabs. There is no board to look at yet, only the API.
 
 1. **Log, seat files, `read` and `post`** (done)
 2. **Server: rounds, votes, `/summarize`, HTTP API** (done)
-3. Launch in Herdr tabs, using `config.toml` (model and effort per seat)
+3. **Launch in Herdr tabs, using `config.toml`** (done)
 4. Terminal board, using only the API
 5. Finish, final file, export, resume
 
@@ -28,8 +28,9 @@ Add `--session ID` when several brainstorms are running.
 ## Server
 
 ```sh
-brainstorm/setup.sh                       # once
-brainstorm/bin/brainstorm server --fake   # scripted seats, no model calls
+brainstorm/setup.sh          # once
+brainstorm server            # the models in config.toml, in Herdr tabs
+brainstorm server --fake     # scripted seats, no model calls
 ```
 
 It prints its address; `/docs` there describes the API. Requests need the token from `~/.local/share/brainstorm/token`:
@@ -50,6 +51,25 @@ curl -H "$auth" -X POST $api/sessions/ID/stop       # or next, or summarize
 A session pauses and waits for you with one of these reasons: `topic`, `concluded`, `question`, `round_limit`, `stopped` or `error`.
 
 Your own settings go in `~/.config/brainstorm/config.toml`. Anything set there replaces the same setting in `config.toml` here; if you list any `[[seat]]`, list them all.
+
+## Models
+
+A session opens a Herdr space with a tab for the chair and each seat, without taking you away from what you're looking at. `{"space": "sp…"}` puts the tabs in an existing space instead, and `{"seats": ["codex", "agy"]}` picks seats.
+
+If a model needs you, for instance to trust a folder it hasn't seen, its state is `blocked` and its tab shows the question. The round waits for it, up to `turn_timeout`.
+
+What keeps a model from changing your project:
+
+| CLI | How |
+|---|---|
+| codex, agy | Their own sandbox: only the seat's folder is writable |
+| claude | No editing tools; any command but `brainstorm` is refused |
+| opencode | The same, by matching the command's text, which is weaker than a sandbox |
+| any other | Nothing. It runs with its own settings |
+
+They can read the project, and what they post goes to every seated provider.
+
+Stopping the server leaves the tabs open, and they stay after a discussion too. Close the space when you're done with it.
 
 ## How it's stored
 

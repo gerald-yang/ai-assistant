@@ -78,4 +78,8 @@ EOF
 This doesn't end or steer the discussion.
 """
 
+SUMMARY_BLIND = """
+The first round is still going, and its answers stay hidden until all are in. Say that, and not that nobody has posted.
+"""
+
 REMINDER = "Your last turn ended without the post that was asked for. Please do it now.\n\n"

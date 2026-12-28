@@ -75,6 +75,21 @@ else
         esac
 fi
 
+if command -v "brainstorm" >/dev/null 2>&1; then
+        echo "brainstorm is already installed"
+else
+        read -p "Do you want to install brainstorm (needs herdr)? (y/N): " response
+        case "$response" in
+                [yY][eE][sS]|[yY])
+                        echo "install brainstorm"
+			./brainstorm/setup.sh
+                        ;;
+                *)
+                        echo "Skipping brainstorm installation."
+                        ;;
+        esac
+fi
+
 if command -v "ollama" >/dev/null 2>&1; then
         echo "ollama is already installed"
 else

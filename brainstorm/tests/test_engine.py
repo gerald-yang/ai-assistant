@@ -356,6 +356,7 @@ class Summaries(Case):
         self.run_.summarize()
         self.tick()
         self.assertEqual(self.woken(), ["chair"])
+        self.assertIn("stay hidden", self.last_text["chair"])
         seat = self.session.seat("chair")
         seat.mark_read(seat.unread()[1])
         self.answer("chair", "so far: a topic", "summary")

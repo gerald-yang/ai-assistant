@@ -10,12 +10,13 @@ import getpass
 import json
 import os
 import secrets
+import signal
 import socket
 import sys
 import traceback
 from pathlib import Path
 
-from . import config
+from . import config, launch
 from .store import BoardError, NotFound, Session, home, write_atomic
 
 TICK = 0.25  # seconds
@@ -34,12 +35,14 @@ except ImportError as e:
 
 from .engine import Run  # noqa: E402
 from .fake import FakeDriver  # noqa: E402
+from .herdr import HerdrDriver  # noqa: E402
 
 
 class NewSession(BaseModel):
     folder: str
     topic: str = ""
     seats: list[str] | None = None
+    space: str | None = None  # a Herdr space's id; none: a new space
 
 
 class NewMessage(BaseModel):
@@ -64,7 +67,7 @@ class Live:
         snap = self.run.snapshot()
         for seat in snap["seats"]:
             member = self.members[seat["name"]]
-            seat.update(model=member.model, effort=member.effort)
+            seat.update(model=member.model, effort=launch.effort(member))
         return snap
 
     def publish(self):
@@ -97,10 +100,16 @@ class Board:
             raise BoardError(f"no folder {new.folder!r}; give its full path")
         seats = self.settings.pick(new.seats)
         members = [self.settings.chair, *seats]
+        for member in members:
+            launch.check(member)
         session = Session.create([s.name for s in seats], folder, new.topic.strip(),
                                  getpass.getuser(), self.settings.chair.name)
-        run = Run(session, self.driver(session, members),
-                  self.settings.max_rounds, self.settings.turn_timeout)
+        try:
+            run = Run(session, self.driver(session, members, new.space),
+                      self.settings.max_rounds, self.settings.turn_timeout)
+        except Exception:
+            session.update(state="suspended")
+            raise
         live = self.live[session.id] = Live(run, members)
         if new.topic.strip():
             run.say(new.topic)
@@ -233,9 +242,16 @@ async def follow(live, last):
 
 
 class Server(uvicorn.Server):
-    def __init__(self, board, app):
+    def __init__(self, board, app, url):
         super().__init__(uvicorn.Config(app, log_level="warning", timeout_graceful_shutdown=2))
         self.board = board
+        self.url = url
+
+    async def startup(self, sockets=None):
+        await super().startup(sockets)
+        # Only now can clients connect and signals stop it cleanly.
+        write_atomic(home() / "server.json", json.dumps({"url": self.url, "pid": os.getpid()}) + "\n")
+        print(f"brainstorm server on {self.url} (API description: {self.url}/docs)", flush=True)
 
     async def shutdown(self, sockets=None):
         self.board.end_streams()  # they would never end by themselves
@@ -255,9 +271,6 @@ def load_token():
 
 
 def serve(fake=False):
-    if not fake:
-        raise BoardError("opening real models comes in the next step; "
-                         "`brainstorm server --fake` runs scripted ones")
     settings = config.load()
     home().mkdir(parents=True, exist_ok=True, mode=0o700)
     with open(home() / "server.lock", "w") as lock:
@@ -265,6 +278,13 @@ def serve(fake=False):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise BoardError("the server is already running") from None
+        address = home() / "server.json"
+        address.unlink(missing_ok=True)  # from a server that was killed
+        # uvicorn repeats the signal that stopped it once it's done, and by
+        # default that would end the process before the cleanup below.
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+        # Closing the terminal it runs in is a normal way to stop it.
+        signal.signal(signal.SIGHUP, lambda *_: os.kill(os.getpid(), signal.SIGTERM))
         for session in Session.all():
             if session.running:  # left behind by a server that crashed
                 session.update(state="suspended")
@@ -274,19 +294,17 @@ def serve(fake=False):
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
                 sock.bind((settings.host, settings.port))
-                sock.listen()  # a client may connect as soon as the address is out
             except OSError as e:
                 raise BoardError(f"can't listen on {settings.host}:{settings.port}: "
                                  f"{e.strerror}") from e
             host = f"[{settings.host}]" if ":" in settings.host else settings.host
             url = f"http://{host}:{sock.getsockname()[1]}"
-            board = Board(settings, FakeDriver)
-            server = Server(board, create_app(board, load_token()))
-            address = home() / "server.json"
-            write_atomic(address, json.dumps({"url": url, "pid": os.getpid()}) + "\n")
-            print(f"brainstorm server on {url} (API description: {url}/docs)", flush=True)
+            board = Board(settings, FakeDriver if fake else HerdrDriver)
+            server = Server(board, create_app(board, load_token()), url)
             try:
                 server.run(sockets=[sock])
+            except KeyboardInterrupt:
+                pass
             finally:
                 address.unlink(missing_ok=True)
                 board.close()

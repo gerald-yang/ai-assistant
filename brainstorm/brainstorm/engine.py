@@ -78,7 +78,7 @@ class Run:
         self.chair_turn = None
         self.summary = None  # {"share": bool} while one is wanted
         self.briefed = set()
-        for name in [*self.seats, self.chair]:
+        for name in [self.chair, *self.seats]:
             driver.open(name)
 
     def close(self):
@@ -186,7 +186,7 @@ class Run:
         state = status.state
         waited = self.clock() - turn.since > self.turn_timeout
         if state == "gone":
-            return "its terminal is gone"
+            return status.detail or "its tab is gone"
         if not turn.woken:
             # A model that failed last time gets another chance.
             if state in ("ready", "error"):
@@ -356,7 +356,7 @@ class Run:
         return self._fill(prompts.ROUND, name) + (prompts.BLIND if self._blind() else "")
 
     def _summary_prompt(self, name):
-        return self._fill(prompts.SUMMARY, name)
+        return self._fill(prompts.SUMMARY, name) + (prompts.SUMMARY_BLIND if self._blind() else "")
 
     def _decide_prompt(self, name):
         notes = [f"{n} didn't answer ({t.absent})." for n, t in self.turns.items() if not t.done]
@@ -395,7 +395,10 @@ class Run:
 
 def _was(why):
     """An absence reason as the rest of a sentence about the chair."""
-    return {"its terminal is gone": "is gone", "still busy": "is still busy",
+    if why.startswith("it "):
+        return why.removeprefix("it ")
+    return {"its tab is gone": "is gone", "its tab was closed": "is gone: its tab was closed",
+            "still busy": "is still busy",
             "waiting for permission or an answer in its tab":
                 "is waiting for permission or an answer in its tab"}.get(
                     why, f"hit an {why}" if why.startswith("error") else why)

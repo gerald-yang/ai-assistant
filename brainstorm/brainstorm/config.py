@@ -18,6 +18,7 @@ class Member:
     argv: tuple
     effort: str = DEFAULT_EFFORT
     model: str | None = None
+    effort_args: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -82,10 +83,16 @@ def _config(data):
 
 
 def _member(data):
-    if unknown := data.keys() - {"name", "argv", "effort", "model"}:
+    if unknown := data.keys() - {"name", "argv", "effort", "model", "effort_args"}:
         raise ValueError(f"unknown setting {sorted(unknown)[0]!r} for {data.get('name')}")
     argv = data["argv"]
     if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv):
         raise ValueError(f"argv of {data['name']} must be a list of strings")
-    return Member(check_name(data["name"], "seat name"), tuple(argv),
-                  data.get("effort", DEFAULT_EFFORT), data.get("model"))
+    effort_args = data.get("effort_args", [])
+    if not isinstance(effort_args, list) or not all(isinstance(a, str) for a in effort_args):
+        raise ValueError(f"effort_args of {data['name']} must be a list of strings")
+    member = Member(check_name(data["name"], "seat name"), tuple(argv),
+                    data.get("effort", DEFAULT_EFFORT), data.get("model"), tuple(effort_args))
+    if not isinstance(member.effort, str) or not isinstance(member.model, str | None):
+        raise ValueError(f"effort and model of {member.name} must be text")
+    return member
