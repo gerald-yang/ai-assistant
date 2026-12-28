@@ -30,6 +30,13 @@ const COMMANDS = {
   "/done": ["/finish", { summary: true }],
   "/done nosummary": ["/finish", { summary: false }],
 };
+const HELP = {
+  "/stop": "stop everyone; nobody goes on until you speak",
+  "/next": "don't wait any longer: end this round, or start another",
+  "/summarize": "a summary for you; /summarize share sends it to the models too",
+  "/done": "finish: the chair's summary and the whole chat go into a file; /done nosummary skips the summary",
+  "/help": "this list",
+};
 const LIST_EVERY = 5000;
 const RETRY = 2000;
 
@@ -292,7 +299,7 @@ const board = {
     const begun = s.running && s.last_seq > 0;
     const finishing = s.state === "finishing";
     $("composer").hidden = !s.running || finishing;
-    $("message").placeholder = s.reason === "topic" ? "What should they discuss?" : "Message everyone";
+    $("message").placeholder = s.reason === "topic" ? "What should they discuss?" : "Message, or /help";
     $("stop").hidden = !s.running || (s.state === "waiting" && !s.summary_pending);
     $("next").hidden = !begun || finishing;
     $("next").textContent = s.phase === "seats" ? "End this round" : "Another round";
@@ -323,6 +330,15 @@ const board = {
     }
   },
 
+  // Only on this page, like the terminal's. It isn't part of the discussion.
+  help() {
+    const list = el("dl", "aside help", ...Object.entries(HELP).flatMap(([name, about]) =>
+      [el("dt", "", el("code", "", name)), el("dd", "", about)]));
+    $("entries").append(list);
+    this.pinned = true;
+    $("log").scrollTop = $("log").scrollHeight;
+  },
+
   async send() {
     const box = $("message");
     const typed = box.value;
@@ -332,9 +348,17 @@ const board = {
     // A command is a line of its own; with a space in front it's a message.
     let request = ["/messages", { text }];
     if (/^\/[a-z]+(\s+[a-z]+)?\s*$/.test(typed)) {
-      request = COMMANDS[text.split(/\s+/).join(" ")];
+      const command = text.split(/\s+/).join(" ");
+      if (command === "/help") {
+        this.trouble("");
+        this.help();
+        box.value = "";
+        fitHeight(box);
+        return;
+      }
+      request = COMMANDS[command];
       if (!request) {
-        this.trouble(`There is no command ${text}. There are ${Object.keys(COMMANDS).join(", ")}. `
+        this.trouble(`There is no command ${text}. /help lists them. `
           + "To send it as a message, put a space in front.");
         return;
       }

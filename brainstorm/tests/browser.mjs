@@ -188,6 +188,19 @@ try {
   await send("Input.insertText", { text: "/stop" });
   await key("Enter");
   await check("commands work", `${text("hint")}.startsWith("Stopped") && ${text("trouble")} === ""`);
+  await page(`window.before = document.querySelectorAll(".entry").length`);
+  await send("Input.insertText", { text: "/help" });
+  await key("Enter");
+  await check("/help lists the commands", `document.querySelector(".help").innerText.includes("/summarize share")
+    && document.querySelectorAll(".help dt").length === 5 && ${atEnd}
+    && document.getElementById("message").value === "" && ${text("trouble")} === ""`);
+  await shot("help");
+  await size(390, 780, true);
+  await shot("phone-help");
+  await size(1200, 800);
+  await sleep(300);
+  await check("/help isn't sent to anyone", `document.querySelectorAll(".entry").length === window.before
+    && ${text("hint")}.startsWith("Stopped")`);
   await send("Input.insertText", { text: "a draft" });
   await tapInto("summarize");
   await check("a summary only for me", `${text("entries")}.includes("only you saw this")`);

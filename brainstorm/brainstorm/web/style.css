@@ -79,6 +79,8 @@ textarea { resize: none; display: block; }
 .round::before, .round::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 .aside { margin-top: 1.25rem; color: var(--quiet); overflow-wrap: anywhere; }
 
+.help { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .3rem 1rem; }
+.help dd { margin: 0; }
 .text > :first-child { margin-top: 0; } .text > :last-child { margin-bottom: 0; }
 .text p, .text ul, .text ol, .text pre, .text blockquote, .text table { margin: .55rem 0; }
 .text ul, .text ol { padding-left: 1.4rem; } .text ul { list-style: disc; }
