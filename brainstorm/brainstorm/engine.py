@@ -5,6 +5,8 @@ chair picks what happens next. The session is always in one of these states:
 
     waiting      for the person; `reason` says why
     discussing   `phase` is "seats" during a round and "chair" after it
+    finishing    the chair writes the final summary
+    finished     the file is written; nothing happens any more
 
 Everything here is quick and runs on one thread. The driver does the slow work.
 """
@@ -13,7 +15,7 @@ import time
 from dataclasses import dataclass
 from typing import Protocol
 
-from . import prompts
+from . import export, prompts
 from .store import HUMAN, MAX_POST_BYTES, BoardError, LogWriter
 
 SYSTEM = "system"
@@ -34,9 +36,11 @@ class Driver(Protocol):
     def open(self, name): ...
     def state(self, name) -> Status: ...
     def terminal(self, name) -> str | None: ...
+    def attached(self, name) -> bool: ...  # still there from before, with its memory
     def wake(self, name, text): ...
     def interrupt(self, name): ...
     def close(self): ...
+    def end(self): ...  # close, and end the models too
 
 
 class Turn:
@@ -56,7 +60,8 @@ class Turn:
 
 
 class Run:
-    def __init__(self, session, driver, max_rounds=6, turn_timeout=300, clock=time.monotonic):
+    def __init__(self, session, driver, max_rounds=6, turn_timeout=300, clock=time.monotonic,
+                 output_dir=None):
         self.session = session
         self.driver = driver
         self.max_rounds = max_rounds
@@ -64,10 +69,8 @@ class Run:
         self.clock = clock
         self.seats = session.info["seats"]
         self.chair = session.info["chair"]
+        self.output_dir = output_dir
         self.log = LogWriter(session)
-        if self.log.entries:
-            self.log.close()
-            raise BoardError(f"session {session.id} was started before; it can't be continued yet")
 
         self.state = "waiting"
         self.reason = "topic"
@@ -79,6 +82,10 @@ class Run:
         self.chair_turn = None
         self.summary = None  # {"share": bool} while one is wanted
         self.briefed = set()
+        self.known = set(session.info.get("briefed", []))  # by an earlier server
+        self.resumed = bool(self.log.entries)
+        if self.resumed:
+            self._recall()
         for name in [self.chair, *self.seats]:
             driver.open(name)
 
@@ -86,9 +93,31 @@ class Run:
         self.driver.close()
         self.log.close()
 
+    def _recall(self):
+        """Take up a session that an earlier server was running."""
+        running = False
+        for e in self.log.entries:
+            if e["kind"] == "round":
+                self.round, running = e["round"], True
+            elif e["kind"] == "state":
+                self.reason, running = e["reason"], False
+                if e["reason"] == "concluded" and self.proposal:
+                    self.proposal["result"] = "accepted"
+            elif e["kind"] == "propose":
+                self.proposal = {"number": e["proposal"], "text": e["text"], "votes": {},
+                                 "result": "dropped", "round": None}
+            elif e["kind"] == "vote" and self.proposal and e["proposal"] == self.proposal["number"]:
+                self.proposal["votes"][e["from"]] = e["vote"]
+        self.limit = self.round
+        if running:
+            self._pause("resumed")
+        else:
+            self.session.update(state=self.state, reason=self.reason)
+
     # What the person does
 
     def say(self, text):
+        self._not_finishing()
         text = text.strip()
         if not text:
             raise BoardError("empty message")
@@ -113,8 +142,46 @@ class Run:
             self._reveal()
             self._pause("stopped")
 
+    def finish(self, summary=True):
+        """End the brainstorm: a last summary from the chair, then the file."""
+        if not self.log.entries:
+            raise BoardError("there is nothing to finish yet; /quit closes the board")
+        if self.state == "finished" or self.state == "finishing" and summary:
+            return
+        for name in [*self.seats, self.chair]:
+            self._interrupt(name)
+        self._reveal()
+        for path, _ in self.log.waiting(self.chair):
+            self.log.set_aside(path)  # not the final summary, whatever it is
+        self.summary = self.chair_turn = None
+        self.phase, self.turns = None, {}
+        if self.proposal and self.proposal["result"] == "open":
+            self.proposal["result"] = "dropped"
+        if summary:
+            self.state, self.reason = "finishing", None
+            self.session.update(state=self.state, reason=None)
+        else:
+            self._write_file()
+
+    def _write_file(self):
+        try:
+            path = export.save(self.session, self.output_dir)
+        except OSError as e:
+            self._pause("error", f"couldn't write the file: {e}")
+            return
+        self.state, self.reason = "finished", None
+        self._system("state", state="finished", reason=None, file=str(path))
+        self.session.update(state=self.state, reason=None, file=str(path))
+
+    def _not_finishing(self):
+        if self.state == "finishing":
+            raise BoardError("the final summary is being written; stop it first to go on")
+        if self.state == "finished":
+            raise BoardError("this session is finished")
+
     def next(self):
         """Don't wait any longer: end this round, or start another one."""
+        self._not_finishing()
         if not self.log.entries:
             raise BoardError("post a topic first")
         if self.state == "waiting":
@@ -133,6 +200,7 @@ class Run:
             self._new_round()
 
     def summarize(self, share=False):
+        self._not_finishing()
         if not self.log.entries:
             raise BoardError("there is nothing to summarize yet")
         if self.summary:
@@ -214,7 +282,15 @@ class Run:
     def _tick_chair(self):
         status = self.driver.state(self.chair)
         for path, post in self.log.waiting(self.chair):
-            if post["kind"] == "summary" and self.summary:
+            if self.state == "finishing":
+                # An answer to an earlier request can still turn up.
+                if post["kind"] == "summary" and self.chair_turn and self.chair_turn.woken:
+                    self.log.take(self.chair, path, post, to="human", final=True)
+                    self.chair_turn = None
+                    self._write_file()
+                    return
+                self.log.set_aside(path)
+            elif post["kind"] == "summary" and self.summary:
                 self._take_summary(path, post)
             elif post["kind"] in DECISIONS and self.phase == "chair":
                 self._decide(path, post)
@@ -222,17 +298,21 @@ class Run:
                 self.log.set_aside(path)  # too late, or not asked for
 
         if self.chair_turn is None:
-            job = "summary" if self.summary else "decide" if self.phase == "chair" else None
+            job = ("final" if self.state == "finishing" else "summary" if self.summary
+                   else "decide" if self.phase == "chair" else None)
             if job is None:
                 return
             self.chair_turn = Turn(job, self.clock())
         turn = self.chair_turn
-        prompt = self._summary_prompt if turn.job == "summary" else self._decide_prompt
+        prompt = {"final": self._final_prompt, "summary": self._summary_prompt,
+                  "decide": self._decide_prompt}[turn.job]
         if why := self._advance(self.chair, turn, status, prompt):
             self.chair_turn = None
             if turn.job == "summary":
                 self.summary = None
                 self._note(f"no summary: the chair {_was(why)}")
+            elif turn.job == "final":
+                self._pause("error", f"no final summary: the chair {_was(why)}")
             else:
                 self._pause("error", f"the chair {_was(why)}")
 
@@ -334,13 +414,16 @@ class Run:
     # Talking to models
 
     def _wake(self, name, text):
-        if name not in self.briefed:
+        if name not in self.briefed and not (name in self.known and self.driver.attached(name)):
             brief = prompts.CHAIR if name == self.chair else prompts.SEAT
             others = [n for n in self.seats if n != name]
             text = brief.format(name=name, others=", ".join(others) or "none", chair=self.chair,
                                 human=self.session.info["human"],
-                                folder=self.session.info["folder"]) + "\n" + text
-            self.briefed.add(name)
+                                folder=self.session.info["folder"]) + "\n" + (
+                self._fill(prompts.CATCH_UP, name) if self.resumed else "") + text
+            self.known.add(name)
+            self.session.update(briefed=sorted(self.known))
+        self.briefed.add(name)
         self.driver.wake(name, text)
 
     def _interrupt(self, name):
@@ -358,6 +441,9 @@ class Run:
 
     def _summary_prompt(self, name):
         return self._fill(prompts.SUMMARY, name) + (prompts.SUMMARY_BLIND if self._blind() else "")
+
+    def _final_prompt(self, name):
+        return self._fill(prompts.FINAL, name)
 
     def _decide_prompt(self, name):
         notes = [f"{n} didn't answer ({t.absent})." for n, t in self.turns.items() if not t.done]
@@ -386,6 +472,7 @@ class Run:
         return {
             "id": self.session.id, "topic": info["topic"], "folder": info["folder"],
             "human": info["human"], "created": info["created"], "running": True,
+            "file": info.get("file"),
             "state": self.state, "reason": self.reason, "phase": self.phase,
             "round": self.round, "round_limit": self.limit,
             "seats": [member(self.chair, "chair"), *(member(n, "seat") for n in self.seats)],

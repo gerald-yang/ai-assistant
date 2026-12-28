@@ -129,7 +129,7 @@ class BoardTest(unittest.IsolatedAsyncioTestCase):
             ("/stop", None), ("/summarize", {"share": True}), ("/summarize", {"share": False})])
 
     async def test_mistyped_commands_are_not_sent(self):
-        for text in ("/stopp", "/stop now", "/done"):
+        for text in ("/stopp", "/stop now", "/done now", "/summarize nosummary"):
             self.app.query_one(board.Prompt).clear()
             await self.type(text)
             self.assertEqual(self.app.query_one(board.Prompt).text, text)
@@ -214,7 +214,24 @@ class BoardTest(unittest.IsolatedAsyncioTestCase):
         self.client.entries = [entry(2, "codex", "last words")]
         self.client.events.put(None)
         await self.until(lambda: "last words" in self.text())
-        self.assertIn("isn't running any more", self.text("#hint"))
+        self.assertIn("brainstorm --session s1", self.text("#hint"))
+
+    async def test_done(self):
+        await self.type("/done")
+        await self.type("/done nosummary")
+        await self.until(lambda: len(self.client.calls) == 2)
+        self.assertCountEqual(self.client.calls, [("/finish", {"summary": True}),
+                                                  ("/finish", {"summary": False})])
+        await self.show(entry(1, "human", "hi"), state="finishing", reason=None)
+        self.assertIn("final summary", self.text("#hint"))
+        self.client.stored = {"id": "s1", "topic": "hi", "human": "gerald", "running": False,
+                              "state": "finished", "file": "/x/hi.md"}
+        self.client.entries = [
+            entry(2, "chair", "### Done", kind="summary", to="human", final=True),
+            entry(3, "system", kind="state", to="human", state="finished", file="/x/hi.md")]
+        self.client.events.put(None)
+        await self.until(lambda: "Saved to /x/hi.md" in self.text("#hint"))
+        self.assertIn("chair  final summary", self.text())
 
     async def test_follows_the_end_unless_scrolled_back(self):
         await self.show(*(entry(n, "codex", f"message {n}") for n in range(1, 40)))
@@ -242,6 +259,16 @@ class Starting(unittest.TestCase):
                 with mock.patch.object(client.Client, "sessions", return_value=[]):
                     c.connect()
                 self.assertEqual(start.call_count, 1)
+
+    def test_servers_with_other_homes_do_not_clash(self):
+        with mock.patch.dict(client.os.environ):
+            client.os.environ.pop("BRAINSTORM_HOME", None)
+            names = [client.server_name()]
+            for home in ("/a", "/b"):
+                client.os.environ["BRAINSTORM_HOME"] = home
+                names.append(client.server_name())
+        self.assertEqual(names[0], "brainstorm-server")
+        self.assertEqual(len(set(names)), 3)
 
     def test_own_space(self):
         answer = subprocess.CompletedProcess([], 0, '{"labels": {"herdr.space": "sp1"}}', "")

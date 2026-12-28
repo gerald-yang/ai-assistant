@@ -9,7 +9,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from brainstorm import config  # noqa: E402
+from brainstorm import config, export, prompts  # noqa: E402
 from brainstorm.engine import Run, Status  # noqa: E402
 from brainstorm.store import BoardError, Session  # noqa: E402
 
@@ -20,7 +20,7 @@ class Driver:
     """Seats that do only what the test tells them to."""
 
     def __init__(self):
-        self.states, self.wakes, self.interrupts = {}, [], []
+        self.states, self.wakes, self.interrupts, self.kept = {}, [], [], set()
 
     def open(self, name):
         self.states[name] = Status("ready")
@@ -30,6 +30,9 @@ class Driver:
 
     def terminal(self, name):
         return None
+
+    def attached(self, name):
+        return name in self.kept
 
     def wake(self, name, text):
         self.states[name] = Status("working")
@@ -54,8 +57,8 @@ class Case(unittest.TestCase):
         self.driver = Driver()
         self.session = Session.create(SEATS, tmp.name, "", "gerald")
         self.run_ = Run(self.session, self.driver, max_rounds=3, turn_timeout=300,
-                        clock=lambda: self.now)
-        self.addCleanup(self.run_.close)
+                        clock=lambda: self.now, output_dir=Path(tmp.name) / "out")
+        self.addCleanup(lambda: self.run_.close())
 
     def tick(self):
         self.run_.tick()
@@ -405,6 +408,153 @@ class Summaries(Case):
         self.assertIsNone(self.run_.summary)
 
 
+class Finishing(Case):
+    def file(self):
+        return Path(self.session.info["file"]).read_text()
+
+    def test_done(self):
+        self.to_vote()
+        for name in SEATS:
+            self.vote(name, "yes")
+        self.tick()
+        self.woken()
+        self.run_.finish()
+        self.assertEqual(self.run_.state, "finishing")
+        with self.assertRaisesRegex(BoardError, "being written"):
+            self.run_.say("wait")
+        self.tick()
+        self.assertEqual(self.woken(), ["chair"])
+        self.assertIn("final summary", self.last_text["chair"])
+        self.answer("chair", "### Use X\nBecause.", "summary")
+        self.tick()
+        self.assertEqual((self.run_.state, self.session.info["state"]), ("finished", "finished"))
+        text = self.file()
+        self.assertTrue(text.startswith("# How should we cache X?\n\n## Summary\n\n### Use X\nBecause."))
+        self.assertIn("**Outcome:** P1 (#6) was accepted", text)
+        self.assertEqual(text.count("### Use X"), 1)
+        discussion = text[text.index("## Discussion"):]
+        self.assertLess(discussion.index("**gerald** · "), discussion.index("### Round 1"))
+        self.assertIn("**codex** · votes yes on P1 · ", discussion)
+        for entry in self.run_.log.entries:
+            if entry["from"] != "system" and not entry.get("final"):
+                self.assertIn(entry["text"], discussion)
+        with self.assertRaisesRegex(BoardError, "finished"):
+            self.run_.say("one more")
+
+    def test_done_in_the_middle_of_a_round(self):
+        self.start()
+        self.answer("claude", "held back")
+        self.run_.summarize()
+        self.tick()
+        self.answer("chair", "an interim one", "summary")
+        self.run_.finish()
+        self.assertEqual(sorted(self.driver.interrupts), ["agy", "codex"])
+        self.answer("chair", "also interim, and late", "summary")
+        self.tick()
+        self.assertEqual(self.run_.state, "finishing")
+        self.answer("chair", "the final one", "summary")
+        self.tick()
+        self.assertEqual(self.run_.state, "finished")
+        self.assertIn("## Summary\n\nthe final one", self.file())
+        self.assertIn("held back", self.file())
+        self.assertIn("no conclusion was voted in", self.file())
+
+    def test_stop_goes_back(self):
+        self.start()
+        self.run_.finish()
+        self.tick()
+        self.run_.stop()
+        self.assertEqual(self.where(), ("waiting", "stopped"))
+        self.run_.say("one more thing")
+        self.assertEqual(self.run_.state, "discussing")
+
+    def test_without_the_chair(self):
+        self.start()
+        self.run_.finish()
+        self.driver.states["chair"] = Status("gone", "it exited: no quota")
+        self.tick()
+        self.assertEqual(self.where(), ("waiting", "error"))
+        self.assertIn("no final summary: the chair exited: no quota", self.run_.log.entries[-1]["text"])
+        self.run_.finish(summary=False)
+        self.assertEqual(self.run_.state, "finished")
+        self.assertIn("*No summary was written.*", self.file())
+
+    def test_file_names(self):
+        self.run_.output_dir.mkdir()
+        self.start()
+        self.run_.finish(summary=False)
+        first = self.session.info["file"]
+        self.assertRegex(first, r"/out/\d{4}-\d\d-\d\d-how-should-we-cache-x\.md$")
+        self.assertEqual(str(export.save(self.session, self.run_.output_dir)),
+                         first.replace(".md", "-2.md"))
+        self.session.info["topic"] = "快取要怎麼做？"
+        self.assertIn("-快取要怎麼做.md", str(export.save(self.session, self.run_.output_dir)))
+
+    def test_unwritable_folder_does_not_lose_the_session(self):
+        self.start()
+        self.run_.output_dir.write_text("a file is in the way")
+        self.run_.finish(summary=False)
+        self.assertEqual(self.where(), ("waiting", "error"))
+        self.assertIn("couldn't write", self.run_.log.entries[-1]["text"])
+
+
+class Resuming(Case):
+    def restart(self, kept=()):
+        self.run_.close()
+        self.driver = Driver()
+        self.driver.kept = set(kept)
+        self.session = Session.open(self.session.id)
+        self.run_ = Run(self.session, self.driver, max_rounds=3)
+
+    def test_in_the_middle_of_a_round(self):
+        self.start()
+        self.answer("claude", "posted before the restart")
+        self.restart(kept=["claude"])
+        self.assertEqual((self.where(), self.run_.round), (("waiting", "resumed"), 1))
+        self.tick()
+        self.assertEqual(self.run_.log.entries[-1]["text"], "posted before the restart")
+        self.assertEqual(self.woken(), [])
+        self.run_.next()
+        self.tick()
+        self.assertEqual((self.woken(), self.run_.round, self.run_.limit), (SEATS, 2, 4))
+        self.assertNotIn("no memory", self.last_text["claude"])
+        self.assertIn("one of several models", self.last_text["codex"])
+        self.assertIn("--as codex --all", self.last_text["codex"])
+
+    def test_after_a_conclusion(self):
+        self.to_vote()
+        for name in SEATS:
+            self.vote(name, "yes")
+        self.tick()
+        self.restart()
+        self.assertEqual(self.where(), ("waiting", "concluded"))
+        self.assertEqual((self.run_.proposal["result"], self.run_.proposal["votes"]),
+                         ("accepted", dict.fromkeys(SEATS, "yes")))
+        self.run_.next()
+        self.tick()
+        for name in SEATS:
+            self.answer(name)
+        self.tick()
+        self.chair("propose", "use Y")
+        self.assertEqual(self.run_.proposal["number"], 2)
+
+    def test_model_that_was_never_woken_is_briefed(self):
+        self.start()
+        self.restart(kept=[*SEATS, "chair"])
+        self.run_.next()
+        self.all_answer()
+        self.woken()
+        self.assertIn("You moderate", self.last_text["chair"])
+
+    def test_before_a_topic(self):
+        self.restart(kept=SEATS)
+        self.assertEqual(self.where(), ("waiting", "topic"))
+        self.start()
+        self.woken()
+        self.assertIn("one of several models", self.last_text["codex"])
+        self.assertNotIn("no memory", self.last_text["codex"])
+
+
 class Prompts(Case):
     def test_every_command_offered_works(self):
         self.to_vote()  # so there is a proposal to vote on
@@ -412,10 +562,11 @@ class Prompts(Case):
         env = {**os.environ, "PATH": f"{cli}:{os.environ['PATH']}"}
         seen = []
         for name, prompt in [("codex", self.run_._round_prompt), ("chair", self.run_._decide_prompt),
-                             ("chair", self.run_._summary_prompt)]:
+                             ("chair", self.run_._summary_prompt), ("chair", self.run_._final_prompt),
+                             ("codex", lambda name: self.run_._fill(prompts.CATCH_UP, name))]:
             text = prompt(name)
             self.run_.proposal["result"] = "dropped"
-            text += self.run_._round_prompt("codex") if name == "codex" else ""
+            text += self.run_._round_prompt("codex") if not seen else ""
             for command in re.findall(
                     r"^(?:[^\n]*: )?(brainstorm [^\n<]*(?:<<'EOF'\n.*?^EOF)?)$", text, re.M | re.S):
                 done = subprocess.run(["bash", "-c", command], env=env, text=True,
@@ -423,7 +574,8 @@ class Prompts(Case):
                 self.assertEqual((done.returncode, done.stderr), (0, ""), command)
                 seen.append(command.split()[1])
         self.assertEqual(seen, ["read", "vote", "read", "post", "post",
-                                "read", "continue", "propose", "ask-human", "read", "summary"])
+                                "read", "continue", "propose", "ask-human", "read", "summary",
+                                "read", "summary", "read"])
         self.assertEqual([p["kind"] for _, p in self.run_.log.waiting("codex")],
                          ["vote", "message", "pass"])
 
@@ -446,7 +598,7 @@ class Settings(Case):
         c = self.load('max_rounds = 2\n[[seat]]\nname = "x"\nargv = ["x"]')
         self.assertEqual((c.max_rounds, c.seats[0].effort), (2, "high"))
         self.assertEqual([s.name for s in c.pick(["x", "x"])], ["x"])
-        for bad in ('[api]\nlisten = "0.0.0.0:7788"', "max_rounds = 0", "turn_timeout = true",
+        for bad in ('[api]\nlisten = "0.0.0.0:7788"', "max_rounds = 0", "turn_timeout = true", 'output_dir = "notes"',
                     '[[seat]]\nname = "chair"\nargv = ["x"]', '[[seat]]\nname = "x"', "x = "):
             with self.assertRaises(BoardError, msg=bad):
                 self.load(bad)

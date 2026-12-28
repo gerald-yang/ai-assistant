@@ -1,5 +1,6 @@
 """A client of the server's API. The board uses nothing else to reach a session."""
 
+import hashlib
 import http.client
 import json
 import os
@@ -11,7 +12,6 @@ import urllib.parse
 from .launch import TOOL
 from .store import BoardError, home
 
-SERVER_NAME = "brainstorm-server"
 SILENCE = 40  # seconds; the server sends something every 15
 
 
@@ -110,6 +110,13 @@ class Client:
             connection.close()
 
 
+def server_name():
+    """Its hc name. A server with its own BRAINSTORM_HOME can run beside the usual one."""
+    if "BRAINSTORM_HOME" not in os.environ:
+        return "brainstorm-server"
+    return f"brainstorm-server-{hashlib.sha256(str(home()).encode()).hexdigest()[:6]}"
+
+
 def start_server():
     """Run the server in an hc terminal that no tab shows, so it outlives this one."""
     if not shutil.which("hc"):
@@ -118,7 +125,7 @@ def start_server():
     env = [f"{k}={os.environ[k]}" for k in ("BRAINSTORM_HOME", "BRAINSTORM_CONFIG")
            if k in os.environ]
     done = subprocess.run(["hc", "run", "--bg", "--rm", "--no-parent", "--no-notify", "--json",
-                           "--name", SERVER_NAME, "--cwd", str(home().parent), "--",
+                           "--name", server_name(), "--cwd", str(home().parent), "--",
                            "env", *env, str(TOOL / "bin" / "brainstorm"), "server"],
                           capture_output=True, text=True, timeout=30)
     # name_taken: another board is starting it right now.

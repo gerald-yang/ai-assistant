@@ -59,17 +59,19 @@ class SeatTerminal:
         self.turn = 0
         self.changes = 0
         self.gone = None  # why, once it is
+        self.attached = False  # still running from an earlier server
         self.ask = None
         self.jobs = queue.Queue()
 
 
 class HerdrDriver:
-    def __init__(self, session, members, space=None):
+    def __init__(self, session, members, space=None, resume=False):
         for command in ("hc", "herdr-app"):
             if not shutil.which(command):
                 raise BoardError(f"{command} isn't installed")
         self.session = session
         self.space = space
+        self.resume = resume
         self.seats = {m.name: SeatTerminal(m) for m in members}
         self.launches = {m.name: launch.prepare(m, session) for m in members}
         self.lock = threading.Lock()
@@ -93,6 +95,9 @@ class HerdrDriver:
     def terminal(self, name):
         return self.seats[name].address
 
+    def attached(self, name):
+        return self.seats[name].attached
+
     def wake(self, name, text):
         seat = self.seats[name]
         with self.lock:
@@ -112,6 +117,18 @@ class HerdrDriver:
             seat.jobs.put(None)
         if self.events:
             self.events.terminate()
+
+    def end(self):
+        self.close()
+        self._thread(self._kill_all)
+
+    def _kill_all(self):
+        for seat in self.seats.values():
+            if seat.address and seat.gone is None:
+                try:
+                    hc("kill", seat.address)
+                except (BoardError, OSError, subprocess.TimeoutExpired):
+                    pass  # it's gone already
 
     # Status
 
@@ -179,8 +196,10 @@ class HerdrDriver:
 
     def _created(self, terminal):
         seat = self.seats.get((terminal.get("labels") or {}).get("seat"))
+        if seat and terminal.get("state") == "finished" and terminal["address"] != seat.address:
+            return  # one from before
         if seat:
-            seat.address = terminal["address"]
+            seat.address, seat.gone = terminal["address"], None
             seat.turn = terminal.get("turn", 0)
             self._set_status(seat, terminal.get("status"))
             if terminal.get("state") == "finished":
@@ -208,17 +227,34 @@ class HerdrDriver:
     def _open_all(self):
         """One at a time, so the tabs come in the config's order."""
         names = {}
-        if self.space is None:
+        missing = [n for n in self.seats if not (self.resume and self._attach(self.seats[n]))]
+        if self.space is None and missing:
             self.space = "sp" + secrets.token_hex(16)
             names[self.space] = self._space_name()
         self._thread(self._name, names)
         while (name := self.opening.get()) is not None:
             seat = self.seats[name]
+            if seat.attached:
+                continue
             try:
                 names[self._open(seat)] = name
             except (BoardError, OSError, subprocess.TimeoutExpired, ValueError) as e:
                 with self.lock:
                     seat.gone = f"it didn't start: {e}"
+
+    def _attach(self, seat):
+        """Find a seat's terminal from an earlier server, with its model still in it."""
+        try:
+            found = json.loads(hc("ls", "--json", "--label", f"{LABEL}={self.session.id}",
+                                  "--label", f"seat={seat.member.name}"))["terminals"]
+            for terminal in found:
+                if terminal.get("status"):
+                    seat.attached = True
+                else:  # after a crash hc leaves a shell in its place
+                    hc("kill", terminal["address"])
+        except (BoardError, OSError, ValueError, KeyError, subprocess.TimeoutExpired):
+            pass
+        return seat.attached
 
     def _open(self, seat):
         what = self.launches[seat.member.name]
@@ -258,7 +294,7 @@ class HerdrDriver:
                             del todo[item["id"]]
             except (BoardError, OSError, ValueError, KeyError, subprocess.TimeoutExpired):
                 continue  # no window open; the seats work all the same
-            expected = len(self.seats) + (self.space in wanted)
+            expected = sum(not s.attached for s in self.seats.values()) + (self.space in wanted)
             right = right + 1 if not todo and len(wanted) == expected else 0
             if right == 4:
                 return

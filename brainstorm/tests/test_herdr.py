@@ -217,6 +217,33 @@ class Seats(Case):
         self.assertEqual(self.state(), "ready")
         self.assertEqual(self.driver.seats["codex"].turn, 4)
 
+    def test_terminals_from_before_a_restart(self):
+        seat = self.driver.seats["codex"]
+        found = [{"address": "t9", "status": "done"}]
+        with mock.patch.object(herdr, "hc", lambda *a: json.dumps({"terminals": found})):
+            self.assertTrue(self.driver._attach(seat))
+        self.assertTrue(self.driver.attached("codex"))
+        # A shell that hc left where the model was: not to be written to.
+        seat.attached, killed = False, []
+        found = [{"address": "t9"}]
+        with mock.patch.object(herdr, "hc", lambda *a: killed.append(a) or json.dumps(
+                {"terminals": found})):
+            self.assertFalse(self.driver._attach(seat))
+        self.assertEqual(killed[-1], ("kill", "t9"))
+        # Its replacement counts, and what still arrives about the old one doesn't.
+        self.start()
+        self.event("finished", reason="killed")
+        self.driver.on_event({"params": {"type": "created", "terminal": "t10", "data": {
+            "address": "t10", "labels": {"seat": "codex"}, "turn": 0, "status": {"state": "idle"}}}})
+        self.driver.on_event({"terminals": [
+            {"address": "t9", "labels": {"seat": "codex"}, "state": "finished"}]})
+        self.assertEqual((self.state(), self.driver.terminal("codex")), ("ready", "t10"))
+
+    def test_end_closes_only_what_is_left(self):
+        self.start()
+        self.driver._kill_all()
+        self.assertEqual([a for a in self.sent if a[0] == "kill"], [("kill", "t9")])
+
     def test_no_shell_behind_a_seat(self):
         self.driver.space = "sp1"
         self.driver._open(self.driver.seats["codex"])

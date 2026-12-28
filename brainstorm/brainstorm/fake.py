@@ -16,7 +16,7 @@ CLI = Path(__file__).resolve().parents[1] / "bin" / "brainstorm"
 
 
 class FakeDriver:
-    def __init__(self, session, members, space=None, think=None):
+    def __init__(self, session, members, space=None, resume=False, think=None):
         self.think = float(os.environ.get("BRAINSTORM_FAKE_DELAY", 1)) if think is None else think
         self.session = session
         self.turns = {}  # name -> the event that cancels its turn
@@ -31,6 +31,9 @@ class FakeDriver:
 
     def terminal(self, name):
         return None
+
+    def attached(self, name):
+        return False
 
     def wake(self, name, text):
         cancelled = threading.Event()
@@ -47,6 +50,9 @@ class FakeDriver:
         for cancelled in self.turns.values():
             cancelled.set()
 
+    def end(self):
+        self.close()
+
     def _turn(self, name, text, cancelled):
         status = Status("ready")
         try:
@@ -54,7 +60,9 @@ class FakeDriver:
             if cancelled.wait(self.think):
                 return
             number = int((re.search(r"Round (\d+)", text) or [0, 0])[1])
-            if "brainstorm summary" in text:
+            if "final summary" in text:
+                self._run("summary", name, "### Conclusion\nDo the simplest thing that works.")
+            elif "brainstorm summary" in text:
                 self._run("summary", name, "Agreed: nothing yet.\nDisputed: everything.")
             elif "brainstorm propose" in text:
                 if number % 2:

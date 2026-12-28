@@ -29,6 +29,7 @@ class Config:
     turn_timeout: float
     host: str
     port: int
+    output_dir: Path
 
     def pick(self, names):
         """The seats with these names, or all of them for None."""
@@ -79,7 +80,11 @@ def _config(data):
         raise ValueError("max_rounds must be a whole number, 1 or more")
     if type(data["turn_timeout"]) not in (int, float) or not data["turn_timeout"] > 0:
         raise ValueError("turn_timeout must be a number of seconds above 0")
-    return Config(chair, seats, data["max_rounds"], data["turn_timeout"], host, int(port))
+    output_dir = Path(data["output_dir"]).expanduser()
+    if not output_dir.is_absolute():
+        raise ValueError("output_dir must be a full path, or start with ~")
+    return Config(chair, seats, data["max_rounds"], data["turn_timeout"], host, int(port),
+                  output_dir)
 
 
 def _member(data):

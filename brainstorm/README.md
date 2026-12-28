@@ -16,18 +16,15 @@ The models open in tabs beside it. Type a topic, and they discuss it until they 
 | `/stop`, or Esc twice | Stop everyone; nobody goes on until you speak |
 | `/next` | Don't wait any longer: end this round, or start another |
 | `/summarize` | A summary for you. `/summarize share` sends it to the models too |
+| `/done` | Finish. The chair writes a summary, and it goes into a file above the whole discussion. `/done nosummary` skips the summary |
 | Ctrl+G | Open the tab of a model that needs you |
 | `/quit`, or Ctrl+Q | Close the board. The discussion carries on |
 
-`brainstorm --seats codex,agy` picks seats, and `brainstorm --session ID` comes back to a session.
+`brainstorm --seats codex,agy` picks seats.
 
-**Status:** step 4 of 5. `/done` and the final file are still to come, and a session can't be continued after its server stops.
+`brainstorm --session ID` comes back to a session, also after its server stopped. Models whose tabs are still open carry on with what they remember; the others start again and read the discussion first. A finished session can only be read.
 
-1. **Log, seat files, `read` and `post`** (done)
-2. **Server: rounds, votes, `/summarize`, HTTP API** (done)
-3. **Launch in Herdr tabs, using `config.toml`** (done)
-4. **Terminal board, using only the API** (done)
-5. Finish, final file, export, resume
+`/done` writes to `output_dir` in the config, `~/brainstorms` unless you change it, and closes the models' tabs. The discussion in the file is copied from the log, not written by a model.
 
 ## Seat commands
 
@@ -61,14 +58,17 @@ auth="Authorization: Bearer $(cat ~/.local/share/brainstorm/token)"
 curl -H "$auth" --json '{"folder": "'$PWD'", "topic": "How should we cache X?"}' $api/sessions
 curl -H "$auth" -N $api/sessions/ID/events          # follow it live
 curl -H "$auth" --json '{"text": "hello"}' $api/sessions/ID/messages
-curl -H "$auth" -X POST $api/sessions/ID/stop       # or next, or summarize
+curl -H "$auth" -X POST $api/sessions/ID/stop       # or next, summarize, finish, resume
+curl -H "$auth" $api/sessions/ID/export             # the final file's text, at any time
 ```
 
 - **stop** interrupts every model; nobody is woken until you speak.
 - **next** stops waiting: it ends the current round, or starts another one.
 - **summarize** asks the chair for a summary only you see. `{"share": true}` sends it to the models too.
+- **finish** has the chair write the final summary, saves the file and ends the models. `{"summary": false}` saves it without asking the chair.
+- **resume** takes up a session whose server stopped.
 
-A session pauses and waits for you with one of these reasons: `topic`, `concluded`, `question`, `round_limit`, `stopped` or `error`.
+A session pauses and waits for you with one of these reasons: `topic`, `concluded`, `question`, `round_limit`, `stopped`, `resumed` or `error`.
 
 Your own settings go in `~/.config/brainstorm/config.toml`. Anything set there replaces the same setting in `config.toml` here; if you list any `[[seat]]`, list them all.
 
@@ -89,7 +89,7 @@ What keeps a model from changing your project:
 
 They can read the project, and what they post goes to every seated provider.
 
-Stopping the server leaves the tabs open, and they stay after a discussion too. Close the space when you're done with it.
+Stopping the server leaves the tabs open, so the session can be resumed. `/done` closes them.
 
 ## How it's stored
 

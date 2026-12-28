@@ -29,7 +29,7 @@ class Server(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.home = Path(tmp.name) / "home"
         config = Path(tmp.name) / "config.toml"
-        config.write_text('[api]\nlisten = "127.0.0.1:0"\n')
+        config.write_text(f'output_dir = "{tmp.name}/out"\n[api]\nlisten = "127.0.0.1:0"\n')
         self.env = {**os.environ, "BRAINSTORM_HOME": str(self.home),
                     "BRAINSTORM_CONFIG": str(config), "BRAINSTORM_FAKE_DELAY": "0.1"}
         self.start()
@@ -172,6 +172,26 @@ class Server(unittest.TestCase):
         self.assertEqual(self.call("GET", path)["state"], "suspended")
         self.assertEqual(self.call("GET", path + "/messages")[0]["text"], "hello")
         self.assertEqual(self.status_of("POST", path + "/messages", {"text": "x"}), 409)
+        self.assertEqual(self.call("POST", path + "/resume")["reason"], "resumed")
+        self.assertEqual(self.call("POST", path + "/messages", {"text": "x"})["text"], "x")
+        self.assertEqual(self.call("GET", path)["round"], 2)
+
+    def test_finish(self):
+        path = f"/sessions/{self.new(topic='Cache X?', seats=['codex'])['id']}"
+        self.assertEqual(self.call("POST", path + "/finish")["state"], "finishing")
+        events = self.follow(path + "/events", lambda e: e["event"] == "status"
+                             and e["data"]["state"] == "finished")
+        file = Path(events[-1]["data"]["file"])
+        self.assertEqual(events[-2]["data"]["file"], str(file))
+        self.assertIn("## Summary\n\n### Conclusion", file.read_text())
+        for _ in range(50):
+            if not self.call("GET", path)["running"]:
+                break
+            time.sleep(0.05)
+        self.assertEqual(self.call("GET", path)["file"], str(file))
+        with self.request("GET", path + "/export") as response:
+            self.assertEqual(response.read().decode(), file.read_text())
+        self.assertEqual(self.status_of("POST", path + "/resume"), 409)
 
 
 if __name__ == "__main__":

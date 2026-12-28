@@ -16,7 +16,7 @@ import sys
 import traceback
 from pathlib import Path
 
-from . import config, launch, venv
+from . import config, export, launch, venv
 from .store import BoardError, NotFound, Session, home, write_atomic
 
 TICK = 0.25  # seconds
@@ -25,7 +25,7 @@ KEEP_ALIVE = 15
 try:
     import uvicorn
     from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request
-    from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+    from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
     from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
     from pydantic import BaseModel
 except ImportError as e:
@@ -49,6 +49,14 @@ class NewMessage(BaseModel):
 
 class SummaryRequest(BaseModel):
     share: bool = False
+
+
+class Finish(BaseModel):
+    summary: bool = True  # false: just the discussion, without asking the chair
+
+
+class Resume(BaseModel):
+    space: str | None = None
 
 
 class Live:
@@ -75,7 +83,19 @@ class Live:
             self.changed.set()
             self.changed = asyncio.Event()
 
+    def end_streams(self):
+        self.closing = True
+        self.changed.set()
+
+    def end(self):
+        """The session is finished: let everyone go."""
+        self.end_streams()
+        self.run.driver.end()
+        self.run.close()
+
     def tick(self):
+        if self.run.state == "finished":
+            return
         try:
             self.run.tick()
         except Exception:
@@ -102,16 +122,40 @@ class Board:
             launch.check(member)
         session = Session.create([s.name for s in seats], folder, new.topic.strip(),
                                  getpass.getuser(), self.settings.chair.name)
+        session.update(models={m.name: {"model": m.model, "effort": launch.effort(m)}
+                               for m in members})
+        live = self.run(session, members, new.space)
+        if new.topic.strip():
+            live.run.say(new.topic)
+        live.publish()
+        return live
+
+    def resume(self, session_id, space):
+        if session_id in self.live:
+            return self.live[session_id]
+        session = Session.open(session_id)
+        if session.finished:
+            raise BoardError(f"session {session_id} is finished")
+        chair = self.settings.chair
+        if chair.name != session.info["chair"]:
+            raise BoardError(f"this session's chair, {session.info['chair']!r}, "
+                             "isn't the one in the config any more")
+        return self.run(session, [chair, *self.settings.pick(session.info["seats"])], space, True)
+
+    def run(self, session, members, space, resume=False):
+        driver = None
         try:
-            run = Run(session, self.driver(session, members, new.space),
-                      self.settings.max_rounds, self.settings.turn_timeout)
+            for member in members:
+                launch.check(member)
+            driver = self.driver(session, members, space, resume)
+            run = Run(session, driver, self.settings.max_rounds, self.settings.turn_timeout,
+                      output_dir=self.settings.output_dir)
         except Exception:
+            if driver:
+                driver.close()
             session.update(state="suspended")
             raise
         live = self.live[session.id] = Live(run, members)
-        if new.topic.strip():
-            run.say(new.topic)
-        live.publish()
         return live
 
     def get(self, session_id):
@@ -122,14 +166,16 @@ class Board:
 
     async def keep_ticking(self):
         while True:
-            for live in list(self.live.values()):
+            for session_id, live in list(self.live.items()):
                 live.tick()
+                if live.run.state == "finished":
+                    del self.live[session_id]
+                    live.end()
             await asyncio.sleep(TICK)
 
     def end_streams(self):
         for live in self.live.values():
-            live.closing = True
-            live.changed.set()
+            live.end_streams()
 
     def close(self):
         for live in self.live.values():
@@ -141,7 +187,8 @@ class Board:
 def stored(session):
     """What can be said about a session that isn't running."""
     return {"id": session.id, **{k: session.info[k] for k in
-            ("topic", "folder", "human", "created", "state")}, "running": False}
+            ("topic", "folder", "human", "created", "state")}, "file": session.info.get("file"),
+            "running": False}
 
 
 HOME_PAGE = """<!doctype html>
@@ -229,6 +276,25 @@ def create_app(board, token):
         live.publish()
         return live.snapshot()
 
+    @api.post("/sessions/{session_id}/finish", status_code=202)
+    async def finish(session_id: str, how: Finish | None = None):
+        live = board.get(session_id)
+        live.run.finish(how is None or how.summary)
+        live.publish()
+        return live.snapshot()
+
+    @api.post("/sessions/{session_id}/resume")
+    async def resume(session_id: str, where: Resume | None = None):
+        live = board.resume(session_id, where and where.space)
+        live.publish()
+        return live.snapshot()
+
+    @api.get("/sessions/{session_id}/export", response_class=PlainTextResponse)
+    async def get_export(session_id: str):
+        """The final file, or what it would be if the session ended now without a summary."""
+        return PlainTextResponse(export.render(Session.open(session_id)),
+                                 media_type="text/markdown; charset=utf-8")
+
     @api.get("/sessions/{session_id}/events")
     async def events(session_id: str, after: int = Query(0, ge=0),
                      last_event_id: int | None = Header(None, ge=0)):
@@ -244,7 +310,7 @@ def create_app(board, token):
 
 async def follow(live, last):
     sent = None
-    while not live.closing:
+    while True:
         changed = live.changed  # before looking, so nothing slips in between
         for entry in live.run.log.entries[last:]:
             last = entry["seq"]
@@ -252,6 +318,8 @@ async def follow(live, last):
         if (snap := live.snapshot()) != sent:
             sent = snap
             yield f"event: status\ndata: {json.dumps(snap)}\n\n"
+        if live.closing:
+            return
         try:
             await asyncio.wait_for(changed.wait(), KEEP_ALIVE)
         except TimeoutError:

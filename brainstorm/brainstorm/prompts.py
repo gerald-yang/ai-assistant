@@ -82,4 +82,23 @@ SUMMARY_BLIND = """
 The first round is still going, and its answers stay hidden until all are in. Say that, and not that nobody has posted.
 """
 
+FINAL = """
+{human} has ended the brainstorm. Write its final summary, for someone who wasn't there. Read what's new:
+""" + READ + """\
+Use brainstorm read {who} --all if you need the whole discussion again. Then:
+brainstorm summary {who} <<'EOF'
+The conclusion, or that there isn't one
+Why: the reasons that decided it
+What was disputed, who held which view, and what became of it
+What is still open, and the next steps
+EOF
+It goes at the top of a file, above the whole discussion. Use Markdown, with ### for headings.
+"""
+
+CATCH_UP = """\
+This discussion is already under way, and you have no memory of it. First read all of it, your own posts included:
+brainstorm read {who} --all
+
+"""
+
 REMINDER = "Your last turn ended without the post that was asked for. Please do it now.\n\n"

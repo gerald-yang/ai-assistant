@@ -10,6 +10,7 @@ import time
 
 from . import venv
 from .client import Client, Unreachable
+from .export import clean, label
 from .store import BoardError
 
 try:
@@ -27,24 +28,22 @@ COMMANDS = {
     "/stop": "stop everyone; nobody goes on until you speak",
     "/next": "don't wait any longer: end this round, or start another",
     "/summarize": "a summary for you; /summarize share sends it to the models too",
+    "/done": "finish: the chair's summary and the whole chat go into a file; "
+             "/done nosummary skips the summary",
     "/help": "this list",
     "/quit": "close the board; the discussion carries on",
 }
+OPTIONS = {"/summarize": "share", "/done": "nosummary"}
 WAITING = {
     "topic": "Type a topic to start.",
-    "concluded": "Everyone who voted agrees. Say what to discuss next, or /quit.",
+    "concluded": "Everyone who voted agrees. Say what to discuss next, or /done.",
     "question": "The chair has a question for you. Your answer resumes the discussion.",
     "round_limit": "That was the last round. Say something, or /next for more rounds.",
     "stopped": "Stopped. Say something, or /next to go on.",
     "error": "Paused because of a problem. Say something, or /next to try again.",
+    "resumed": "The server was restarted. Say something, or /next to go on.",
 }
 COLORS = ("cyan", "magenta", "yellow", "blue", "red", "bright_cyan", "bright_magenta")
-# Models' text must not be able to control the terminal.
-CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
-
-
-def clean(text):
-    return CONTROL.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
 
 
 def markdown(text):
@@ -171,7 +170,9 @@ class Board(App):
             line = {
                 "round": f"── Round {entry.get('round')} ──",
                 "absent": f"{entry.get('seat')} is out of this round: {text}",
-                "state": WAITING.get(entry.get("reason"), "") + (f" ({text})" if text else ""),
+                "state": f"Finished. Saved to {entry.get('file')}"
+                         if entry.get("state") == "finished" else
+                         WAITING.get(entry.get("reason"), "") + (f" ({text})" if text else ""),
             }.get(kind, text)
             return [Static(Text(line, "bold" if kind == "state" else ""), classes="who aside")]
 
@@ -179,19 +180,10 @@ class Board(App):
         header.append(self.session["human"] if sender == "human" else sender, self.color(sender))
         if any(s["name"] == sender and s["role"] == "chair" for s in self.session.get("seats", [])):
             header.append(" ♛")
-        proposal = f"P{entry.get('proposal')}"
-        tag, style = {
-            "vote": (f"votes {entry.get('vote')} on {proposal}",
-                     "bold green" if entry.get("vote") == "yes" else "bold red"),
-            "propose": (f"proposes {proposal} as the conclusion", "bold"),
-            "pass": ("has nothing to add", "dim"),
-            "ask": ("asks you", "bold"),
-            "summary": (f"summary up to #{entry.get('upto')}"
-                        + (f", {entry['hidden']} answers still hidden" if entry.get("hidden") else "")
-                        + ("" if entry["to"] == "all" else ", only you see this"), "dim"),
-        }.get(kind, ("", ""))
-        if tag:
-            header.append(f"  {tag}", style)
+        if tag := label(entry, "you"):
+            header.append(f"  {tag}", {
+                "vote": "bold green" if entry.get("vote") == "yes" else "bold red",
+                "pass": "dim", "summary": "dim"}.get(kind, "bold"))
         header.append(f"  #{entry['seq']}", "dim")
         body = []
         if text:
@@ -221,10 +213,15 @@ class Board(App):
 
         if not self.connected:
             hint = Text("The server isn't answering. Trying again…", "bold red")
+        elif s["state"] == "finished":
+            hint = Text(f"Finished. Saved to {s.get('file')}\n/quit closes the board.", "bold")
         elif not s["running"]:
-            hint = Text("This session isn't running any more. You can read it, but not add to it.")
+            hint = Text("This session isn't running any more. To go on with it, /quit and run:\n"
+                        f"brainstorm --session {s['id']}")
         elif blocked:
             hint = Text(f"{', '.join(blocked)} needs you: Ctrl+G opens the tab", "bold yellow")
+        elif s["state"] == "finishing":
+            hint = Text("The chair is writing the final summary… Esc twice goes back.")
         elif s["state"] == "waiting":
             hint = Text(WAITING.get(s["reason"], ""))
         else:
@@ -235,8 +232,8 @@ class Board(App):
 
     def phase(self):
         s = self.session
-        if s["state"] == "waiting":
-            return "waiting for you"
+        if s["state"] != "discussing":
+            return {"waiting": "waiting for you"}.get(s["state"], s["state"])
         if s["phase"] == "chair":
             return "the chair decides"
         if (p := s["proposal"]) and p["result"] == "open":
@@ -273,7 +270,7 @@ class Board(App):
             self.send("/messages", {"text": text}, draft=message.text)
             prompt.clear()
             return
-        if word not in COMMANDS or (rest and (word, rest) != ("/summarize", ["share"])):
+        if word not in COMMANDS or (rest and rest != [OPTIONS.get(word)]):
             self.notify(f"No such command: {text[:60]}. /help lists them. "
                         "To send it as a message, put a space in front.", severity="warning")
             return
@@ -288,6 +285,8 @@ class Board(App):
             self.exit()
         elif word == "/summarize":
             self.send("/summarize", {"share": bool(rest)})
+        elif word == "/done":
+            self.send("/finish", {"summary": not rest})
         else:
             self.send(word)
 
@@ -305,7 +304,7 @@ class Board(App):
             prompt.insert(draft)  # don't lose what they wrote
 
     def action_escape(self):
-        busy = self.session.get("state") == "discussing" or self.session.get("summary_pending")
+        busy = self.session.get("state") in ("discussing", "finishing") or self.session.get("summary_pending")
         if not busy:
             return
         if time.monotonic() - self.escaped < 2:
@@ -354,10 +353,14 @@ def open_board(session_id=None, seats=None):
     client.connect()
     if session_id:
         session = client.session(session_id)
+        if not session["running"] and session["state"] != "finished":
+            session = client.call("POST", f"/sessions/{session_id}/resume", {"space": own_space()})
     else:
         session = client.call("POST", "/sessions", {
             "folder": os.getcwd(), "seats": seats, "space": own_space()})
     board = Board(client, session)
     board.run()
-    if board.session["running"]:
+    if board.session["state"] == "finished":
+        print(f"Saved to {board.session.get('file')}")
+    else:
         print(f"The session is still open. To come back:\nbrainstorm --session {session['id']}")
