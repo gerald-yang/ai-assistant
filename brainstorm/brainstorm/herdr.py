@@ -22,6 +22,7 @@ from .store import BoardError
 
 LABEL = "brainstorm"
 GRACE = 20  # seconds a message gets to start a turn
+STARTING = 90  # seconds a CLI gets until it can take a message
 
 
 def hc(*args, timeout=30):
@@ -336,9 +337,17 @@ class HerdrDriver:
                 pass  # the seat's status tells what became of it
 
     def _send(self, seat, ask, text):
+        give_up = time.monotonic() + STARTING
         try:
-            # hc holds a message back while the person is typing in that tab.
-            result = json.loads(hc("send", "--json", seat.address, text, timeout=90))
+            while True:
+                try:
+                    # hc holds a message back while the person is typing in that tab.
+                    result = json.loads(hc("send", "--json", seat.address, text, timeout=90))
+                    break
+                except BoardError as e:
+                    # Refused before anything was typed, so it can't arrive twice.
+                    if "still starting" not in str(e) or time.monotonic() > give_up or self.closed.wait(1):
+                        raise
         except (BoardError, OSError, ValueError, subprocess.TimeoutExpired) as e:
             with self.lock:
                 ask.failed = f"couldn't reach it: {e}"

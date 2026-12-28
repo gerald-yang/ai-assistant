@@ -279,6 +279,28 @@ class Seats(Case):
         self.assertIn(f"brainstorm={self.session.id}", calls[0])
         self.assertEqual(calls[1:], [("kill", "t1"), ("kill", "t2")])
 
+    def test_waits_for_a_slow_start(self):
+        seat = self.driver.seats["codex"]
+        seat.address, tries = "t9", []
+
+        def hc(*args, timeout=0):
+            tries.append(args)
+            if len(tries) < 4:
+                raise BoardError("t9 is still starting: its output has not settled")
+            return json.dumps({"turn": 0})
+        ask = herdr.Ask(0)
+        with mock.patch.object(herdr, "hc", hc), mock.patch.object(self.driver.closed, "wait", return_value=False):
+            self.driver._send(seat, ask, "hi")
+            self.assertEqual((len(tries), ask.failed, ask.turn), (4, None, 0))
+            # Anything else isn't tried again: the message may have arrived.
+            tries.clear()
+            with mock.patch.object(herdr, "hc", side_effect=BoardError("lost")) as lost:
+                self.driver._send(seat, ask, "hi")
+            self.assertEqual((lost.call_count, ask.failed), (1, "couldn't reach it: lost"))
+            with mock.patch.object(herdr, "STARTING", -1):
+                self.driver._send(seat, ask, "hi")
+            self.assertIn("still starting", ask.failed)
+
     def test_no_shell_behind_a_seat(self):
         self.driver.space = "sp1"
         self.driver._open(self.driver.seats["codex"])
