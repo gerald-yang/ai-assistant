@@ -68,11 +68,13 @@ Add `--session ID` when several brainstorms are running.
 ## Server
 
 ```sh
-brainstorm server            # the models in config.toml, in Herdr tabs
+brainstorm server start      # in the background
+brainstorm server stop
+brainstorm server            # in this terminal, to see its output
 brainstorm server --fake     # scripted seats, no model calls
 ```
 
-The board starts one in a hidden terminal (`hc attach brainstorm-server`) if none is running. It runs until you stop it (`hc kill brainstorm-server`), and has to be restarted after an update or a change to the config.
+The board and `brainstorm web` start it by themselves if it isn't running. In the background means a hidden terminal: `hc attach brainstorm-server` shows it. It has to be restarted after an update or a change to the config. Stopping it leaves the models' tabs open, so its sessions can be resumed.
 
 It prints its addresses; `/docs` there describes the API. Requests need the token from `~/.local/share/brainstorm/token`:
 

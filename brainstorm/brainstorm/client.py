@@ -1,10 +1,13 @@
 """A client of the server's API. The board uses nothing else to reach a session."""
 
+import contextlib
+import fcntl
 import hashlib
 import http.client
 import json
 import os
 import shutil
+import signal
 import subprocess
 import time
 import urllib.parse
@@ -23,15 +26,15 @@ class Client:
     def __init__(self):
         self.url = self.token = None
 
-    def connect(self):
-        """Find the server, starting it if needed."""
+    def connect(self, fake=False):
+        """Find the server, starting it if needed. Returns whether it was running already."""
         if self._try():
-            return
-        start_server()
+            return True
+        start_server(fake)
         for _ in range(100):
             time.sleep(0.1)
             if self._try():
-                return
+                return False
         raise BoardError("the server didn't start; run `brainstorm server` to see why")
 
     def _try(self):
@@ -117,7 +120,38 @@ def server_name():
     return f"brainstorm-server-{hashlib.sha256(str(home()).encode()).hexdigest()[:6]}"
 
 
-def start_server():
+def server_info():
+    return json.loads((home() / "server.json").read_text())
+
+
+def server_is_running():
+    """Whether some server holds the lock, even one that doesn't answer."""
+    try:
+        with open(home() / "server.lock") as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        return False
+    except FileNotFoundError:
+        return False
+    except BlockingIOError:
+        return True
+
+
+def stop_server():
+    """Stop the server, however it was started. Returns whether there was one."""
+    asked = False
+    for _ in range(150):
+        if not server_is_running():
+            return asked
+        if not asked:
+            # While the lock is held this is the server's own pid, not a leftover.
+            with contextlib.suppress(FileNotFoundError, ValueError, KeyError):  # it's just starting
+                os.kill(server_info()["pid"], signal.SIGTERM)
+                asked = True
+        time.sleep(0.1)
+    raise BoardError("the server didn't stop within 15 seconds")
+
+
+def start_server(fake=False):
     """Run the server in an hc terminal that no tab shows, so it outlives this one."""
     if not shutil.which("hc"):
         raise BoardError("the server isn't running, and hc isn't installed to start it; "
@@ -126,7 +160,8 @@ def start_server():
            if k in os.environ]
     done = subprocess.run(["hc", "run", "--bg", "--rm", "--no-parent", "--no-notify", "--json",
                            "--name", server_name(), "--cwd", str(home().parent), "--",
-                           "env", *env, str(TOOL / "bin" / "brainstorm"), "server"],
+                           "env", *env, str(TOOL / "bin" / "brainstorm"), "server",
+                           *(["--fake"] if fake else [])],
                           capture_output=True, text=True, timeout=30)
     # name_taken: another board is starting it right now.
     if done.returncode and "name_taken" not in done.stderr:

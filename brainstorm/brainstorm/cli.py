@@ -93,8 +93,36 @@ def cmd_board(args):
 
 
 def cmd_server(args):
-    from .server import serve
-    serve(fake=args.fake)
+    if args.action == "start":
+        start(args.fake)
+    elif args.action == "stop":
+        stop()
+    else:
+        from .server import serve
+        serve(fake=args.fake)
+
+
+def start(fake):
+    from .client import Client, server_info
+    already = Client().connect(fake)
+    info = server_info()
+    where = " and ".join(info.get("urls", [info["url"]]))
+    print(f"The server is {'already running' if already else 'running'} on {where}")
+
+
+def stop():
+    from .client import Client, stop_server
+    try:
+        running = sum(s["running"] for s in Client().sessions())
+    except BoardError:
+        running = 0  # it may be stuck, and still has to stop
+    if not stop_server():
+        print("The server isn't running.")
+        return
+    print("The server is stopped.")
+    if running:
+        print(f"{running} {'session was' if running == 1 else 'sessions were'} running. Their models' "
+              "tabs stay open, and `brainstorm --session ID` resumes one (`brainstorm list --all` shows them).")
 
 
 def fit(text, width):
@@ -276,7 +304,10 @@ def build_parser():
     web.add_argument("--no-open", action="store_true", help="only show the links")
     web.set_defaults(run=cmd_web)
 
-    server = commands.add_parser("server", help="run the board's server")
+    server = commands.add_parser("server", help="start or stop the board's server",
+                                 description="Without start or stop: run it in this terminal.")
+    server.add_argument("action", nargs="?", choices=["start", "stop"],
+                        help="start it in the background, or stop it")
     server.add_argument("--fake", action="store_true",
                         help="scripted seats instead of models, to try the API")
     server.set_defaults(run=cmd_server)

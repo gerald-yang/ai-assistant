@@ -415,7 +415,8 @@ class Server(uvicorn.Server):
         await super().startup(sockets)
         # Only now can clients connect and signals stop it cleanly.
         url = self.urls[0]["url"]
-        write_atomic(home() / "server.json", json.dumps({"url": url, "pid": os.getpid()}) + "\n")
+        write_atomic(home() / "server.json", json.dumps(
+            {"url": url, "urls": [u["url"] for u in self.urls], "pid": os.getpid()}) + "\n")
         print(f"brainstorm server on {' and '.join(u['url'] for u in self.urls)} "
               f"(API description: {url}/docs)", flush=True)
 

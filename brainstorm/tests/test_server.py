@@ -201,6 +201,22 @@ class Server(unittest.TestCase):
         self.assertEqual(self.status_of("GET", f"/sessions/{ids[1]}"), 404)
         self.assertIn("no session", self.cli("kill", "nope"))
 
+    def test_server_stop(self):
+        self.new(topic="Cache X?", seats=["codex"])
+        out = self.cli("server", "stop")
+        self.assertIn("The server is stopped.\n1 session was running", out)
+        self.assertEqual(self.server.communicate(timeout=1)[0], "")  # it has ended already
+        self.assertIn("isn't running", self.cli("server", "stop"))
+        # A crashed server leaves its address behind; that pid may be anyone's by now.
+        bystander = subprocess.Popen(["sleep", "30"])
+        self.addCleanup(bystander.wait)
+        self.addCleanup(bystander.kill)
+        (self.home / "server.json").write_text(json.dumps({"url": "http://127.0.0.1:1", "pid": bystander.pid}))
+        self.assertIn("isn't running", self.cli("server", "stop"))
+        self.assertIsNone(bystander.poll())
+        self.start()
+        self.assertIn(f"already running on {self.url}", self.cli("server", "start"))
+
     def test_finish(self):
         path = f"/sessions/{self.new(topic='Cache X?', seats=['codex'])['id']}"
         self.assertEqual(self.call("POST", path + "/finish")["state"], "finishing")
