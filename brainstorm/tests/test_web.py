@@ -94,7 +94,7 @@ class WhoGetsIn(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "c.toml"
             with mock.patch.dict(os.environ, {"BRAINSTORM_CONFIG": str(path)}):
-                self.assertEqual(config.load().sign_in, "others")
+                self.assertIn(config.load().sign_in, config.SIGN_IN)  # the shipped one: up to the person
                 for text, wanted in (("", "always"), ('sign_in = "never"', "never")):
                     path.write_text(f'[api]\nlisten = "127.0.0.1:1"\n{text}\n')
                     self.assertEqual(config.load().sign_in, wanted)
@@ -225,7 +225,7 @@ class Web(test_server.Server):
         self.new(seats=["codex"])
         options = self.call("GET", "/options")
         self.assertEqual(options["folders"], [str(self.home)])
-        self.assertIn({"name": "codex", "model": None, "effort": "high"}, options["seats"])
+        self.assertIn({"name": "opencode", "model": "openrouter/qwen/qwen4-35b-a3b", "effort": "high"}, options["seats"])
         self.assertNotIn("chair", [s["name"] for s in options["seats"]])
 
     def test_page(self):

@@ -131,8 +131,6 @@ class Board:
             launch.check(member)
         session = Session.create([s.name for s in seats], folder, new.topic.strip(),
                                  getpass.getuser(), self.settings.chair.name)
-        session.update(models={m.name: {"model": m.model, "effort": launch.effort(m)}
-                               for m in members})
         live = self.run(session, members, new.space)
         if new.topic.strip():
             live.run.say(new.topic)
@@ -164,6 +162,8 @@ class Board:
                 driver.close()
             session.update(state="suspended")
             raise
+        session.update(models={m.name: {"model": m.model, "effort": launch.effort(m)}
+                               for m in members})
         live = self.live[session.id] = Live(run, members)
         return live
 
