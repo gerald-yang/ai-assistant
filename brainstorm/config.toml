@@ -17,7 +17,7 @@ listen = ["tailscale:8020"]
 #   "others"  only devices on Tailscale that aren't yours
 #   "never"   none: everyone on your Tailscale network can use the models, and so this computer
 #   "always"  all of them
-sign_in = "others"
+sign_in = "never"
 
 # Moderates and writes summaries. Doesn't vote: Claude's opinion is its seat's.
 [chair]
