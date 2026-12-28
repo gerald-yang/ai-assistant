@@ -5,8 +5,8 @@
 # that give claude, codex, agy, opencode and omp full access without asking.
 # Any other CLI runs as it is, with effort_args = ["--flag", "{effort}"] if you set it.
 
-max_rounds   = 6
-turn_timeout = 300              # seconds
+max_rounds   = 10 
+turn_timeout = 600              # seconds
 output_dir   = "~/brainstorms"
 
 [api]
