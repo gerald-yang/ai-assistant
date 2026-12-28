@@ -4,7 +4,7 @@ Several models and you, discussing a topic on one board in Herdr.
 
 ```sh
 brainstorm/setup.sh          # once
-cd ~/some/project            # what the models may read
+cd ~/some/project            # where the models start
 brainstorm                   # in a Herdr tab: this tab becomes the board
 ```
 
@@ -36,7 +36,7 @@ brainstorm kill ID           # end a running session, or remove one that isn't r
 - **A running session:** its models stop and their tabs close. No summary or file is written, unlike with `/done`. The chat is kept, and `brainstorm --session ID` still resumes it, with models that start again and read it first.
 - **A stopped, killed or finished one:** it is removed for good, with its chat and any tabs still open. A file that `/done` saved stays. If the chat isn't in a saved file, `kill` asks first; `--yes` skips that.
 
-`kill` takes several IDs. The models can't run these commands.
+`kill` takes several IDs. These commands refuse to run from a model's tab.
 
 ## On the web
 
@@ -47,13 +47,13 @@ brainstorm web               # --no-open only shows the links
 This opens the board in your browser, and shows a link and a QR code for your phone or another computer on your Tailscale network. It can do what the terminal board does: start, follow, resume and finish a brainstorm, and take part in it. Both can be open on the same session.
 
 - Enter sends and Shift+Enter starts a new line; on a phone Enter starts a new line and the button sends. The terminal board's commands, like `/summarize share`, work in the message box too.
-- A session started here opens its models in a Herdr space of its own. If a model needs you, for instance to trust a folder, the page says so, but you answer in its Herdr tab.
+- A session started here opens its models in a Herdr space of its own. If a model needs you, for instance to sign in, the page says so, but you answer in its Herdr tab.
 
 
 Signing in:
 
 - Each link signs in one browser and works once, within 5 minutes. The browser stays signed in for 90 days. To sign out every browser, delete `~/.local/share/brainstorm/token` and restart the server.
-- `listen` in the config says where the server can be reached: by default from this computer and over Tailscale. Other addresses are refused. Whoever is signed in can start models that read your folders, so everyone else on your Tailscale network still needs a link.
+- `listen` in the config says where the server can be reached: by default from this computer and over Tailscale. Other addresses are refused. Whoever is signed in can start models with full access to this computer, so everyone else on your Tailscale network still needs a link.
 - Tailscale has to be on when the server starts.
 
 ## Seat commands
@@ -109,24 +109,28 @@ Your own settings go in `~/.config/brainstorm/config.toml`. Anything set there r
 
 A session opens a Herdr space with a tab for the chair and each seat, without taking you away from what you're looking at. `{"space": "sp…"}` puts the tabs in an existing space instead, and `{"seats": ["codex", "agy"]}` picks seats.
 
-If a model needs you, for instance to trust a folder it hasn't seen, its state is `blocked` and its tab shows the question. The round waits for it, up to `turn_timeout`.
+If a model needs you all the same, for instance to sign in, its state is `blocked` and its tab shows the question. The round waits for it, up to `turn_timeout`.
 
-What keeps a model from changing your project:
+**Every model has full access to this computer**, so that none of them stops to ask. Permission requests are off, there is no sandbox, and the project folder counts as trusted:
 
-| CLI | How |
+| CLI | Started with |
 |---|---|
-| codex, agy | Their own sandbox: only the seat's folder is writable |
-| claude | No editing tools; any command but the seat commands above is refused |
-| opencode | The same, by matching the command's text, which is weaker than a sandbox |
-| any other | Nothing. It runs with its own settings |
+| claude | `--dangerously-skip-permissions`; the folder is recorded as trusted in `~/.claude.json`, which also holds outside brainstorm |
+| codex | `--dangerously-bypass-approvals-and-sandbox`; trusts the folder for the session |
+| agy | `--dangerously-skip-permissions`; trusts the folder for the session |
+| opencode | `--auto` |
+| omp | `--auto-approve` |
+| any other | Its own settings; put its flags in `argv` |
 
-They can read the project, and what they post goes to every seated provider.
+They are told not to change anything unless you ask them to, but nothing enforces that. A model can also be misled by what it reads, such as a file in the project or a web page. Anyone signed in to the web board can use the models, and so this computer.
+
+Signing in to a CLI can't be skipped: do that once in a terminal. What the models post goes to every seated provider.
 
 Stopping the server leaves the tabs open, so the session can be resumed. `/done` closes them.
 
 ## How it's stored
 
-A session is a folder in `~/.local/share/brainstorm/sessions` (`BRAINSTORM_HOME` changes the location). Only the server writes `log.jsonl`. A seat writes only to its own folder, and the server collects its posts from there. Codex's sandbox blocks local connections, so files are the way out that works for every model. `brainstorm/store.py` describes the layout.
+A session is a folder in `~/.local/share/brainstorm/sessions` (`BRAINSTORM_HOME` changes the location). Only the server writes `log.jsonl`. A seat writes only to its own folder, and the server collects its posts from there. That works whatever a CLI lets its model reach. `brainstorm/store.py` describes the layout.
 
 ## Tests
 

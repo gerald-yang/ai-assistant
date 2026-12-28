@@ -11,6 +11,7 @@ import queue
 import secrets
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import traceback
@@ -281,6 +282,11 @@ class HerdrDriver:
         program = shutil.which(what.argv[0], path=path)
         if not program:
             raise BoardError(f"{what.argv[0]} isn't installed")
+        if launch.cli(seat.member) == "claude":
+            try:
+                launch.trust(what.cwd)
+            except (BoardError, OSError, ValueError, AttributeError) as e:
+                print(f"claude may ask whether to trust {what.cwd}: {e}", file=sys.stderr, flush=True)
         env = {"PATH": path, "BRAINSTORM_SEAT": seat.member.name, **what.env}
         if "BRAINSTORM_HOME" in os.environ:
             env["BRAINSTORM_HOME"] = os.environ["BRAINSTORM_HOME"]

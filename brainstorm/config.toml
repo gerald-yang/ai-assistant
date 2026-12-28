@@ -2,7 +2,7 @@
 #
 # effort defaults to "high"; without a model, the CLI's own default is used.
 # argv is just the command: brainstorm adds the effort, the model, and the flags
-# that let claude, codex, agy and opencode read the project but not change it.
+# that give claude, codex, agy, opencode and omp full access without asking.
 # Any other CLI runs as it is, with effort_args = ["--flag", "{effort}"] if you set it.
 
 max_rounds   = 6

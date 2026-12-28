@@ -2,6 +2,7 @@ import json
 import os
 import sys
 import tempfile
+import tomllib
 import time
 import unittest
 from pathlib import Path
@@ -47,22 +48,43 @@ class Launching(Case):
         with self.assertRaisesRegex(BoardError, "has no effort 'huge'"):
             self.prepare("claude", effort="huge")
 
-    def test_seats_are_confined(self):
-        claude, codex, agy = (self.prepare(n) for n in ("claude", "codex", "agy"))
-        self.assertIn("--permission-mode=dontAsk", claude.argv)
-        self.assertNotIn("Edit", " ".join(claude.argv))
-        self.assertIn("Bash(brainstorm read *),Bash(brainstorm post *),", " ".join(claude.argv))
-        self.assertNotIn("kill", " ".join(claude.argv))
-        self.assertEqual(codex.argv[codex.argv.index("-C") + 1], str(codex.cwd))
-        self.assertEqual(codex.cwd, self.session.seat("codex").path)
-        rules = json.loads(agy.argv[agy.argv.index("--settings") + 1])["permissions"]
-        self.assertIn(f"read_file({self.session.info['folder']})", rules["allow"])
-        self.assertFalse([r for r in rules["allow"] if not r.startswith("read_file(")])
-        self.assertEqual(agy.cwd, self.session.seat("agy").path)
-        rules = json.loads(Path(self.prepare("opencode").env["OPENCODE_CONFIG"]).read_text())["permissions"]
-        self.assertEqual((rules[0]["resource"], rules[0]["effect"]), ("*", "deny"))
-        self.assertIn("brainstorm vote *", [r["resource"] for r in rules])
-        self.assertNotIn("brainstorm *", [r["resource"] for r in rules])
+    def test_nothing_stops_to_ask(self):
+        folder = self.session.info["folder"]
+        for name, flag in (("claude", "--dangerously-skip-permissions"),
+                           ("codex", "--dangerously-bypass-approvals-and-sandbox"),
+                           ("agy", "--dangerously-skip-permissions"), ("opencode", "--auto")):
+            what = self.prepare(name)
+            self.assertIn(flag, what.argv)
+            self.assertEqual(str(what.cwd), folder)
+        self.assertEqual(self.prepare("claude").argv, self.prepare("chair").argv)
+        self.session.info["folder"] = folder = '/some/pro"ject 1.0'
+        given = [a.partition("=")[2] for a in self.prepare("codex").argv if a.startswith("projects=")]
+        self.assertEqual(tomllib.loads(f"projects = {given[0]}"),
+                         {"projects": {folder: {"trust_level": "trusted"}}})
+        argv = self.prepare("agy").argv
+        self.assertEqual(json.loads(argv[argv.index("--settings") + 1]), {"trustedWorkspaces": [folder]})
+
+    def test_claude_trusts_the_folder(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": tmp}):
+            path = Path(tmp) / ".claude.json"
+            with self.assertRaises(FileNotFoundError):
+                launch.trust("/p")
+            path.write_text(json.dumps({"theme": "dark", "projects": {"/q": {"x": "é"}, "/p": {"y": 1}}}))
+            path.chmod(0o600)
+            launch.trust("/p")
+            launch.trust("/new")
+            self.assertEqual(json.loads(path.read_text()), {"theme": "dark", "projects": {
+                "/q": {"x": "é"}, "/p": {"y": 1, "hasTrustDialogAccepted": True},
+                "/new": {"hasTrustDialogAccepted": True}}})
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            before = path.stat().st_mtime_ns
+            launch.trust("/p")
+            self.assertEqual(path.stat().st_mtime_ns, before)
+            # Claude is writing it: wait, and leave its lock alone.
+            (Path(tmp) / ".claude.json.lock").mkdir()
+            with mock.patch.object(launch.time, "sleep"), self.assertRaisesRegex(BoardError, "locked"):
+                launch.trust("/other")
+            self.assertEqual(sorted(p.name for p in Path(tmp).iterdir()), [".claude.json", ".claude.json.lock"])
 
 
 class SearchPath(unittest.TestCase):

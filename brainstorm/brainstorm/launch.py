@@ -1,8 +1,7 @@
-"""How each CLI is started: its effort and model, and what it may touch.
+"""How each CLI is started: its effort and model, and with full access.
 
-A seat may read the project and post to the board, and nothing else. Every CLI
-has its own way to say that, so the limits live here and not in the config,
-where leaving one out would be easy to miss.
+Seats run unattended, so nothing may stop to ask. Every CLI has its own way to
+skip its permission requests and the question whether to trust a folder.
 """
 
 import functools
@@ -10,20 +9,16 @@ import json
 import os
 import re
 import subprocess
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .store import SEAT_COMMANDS, BoardError
+from .store import BoardError, write_atomic
 
 TOOL = Path(__file__).resolve().parents[1]
 CLAUDE = ("low", "medium", "high", "xhigh", "max")
 AGY = ("none", *CLAUDE)
 OMP = ("off", "minimal", *CLAUDE, "auto")
-
-# opencode matches a command as text, redirects included. Its seat starts in its
-# own folder, so only a redirect with a path in it can reach anything else.
-REDIRECTS = [f"brainstorm *>{space}{target}*" for space in ("", " ")
-             for target in ("/", "~", "$", "..", '"', "'", "|", "&", "\\")] + ["brainstorm *>  *"]
 
 
 @dataclass
@@ -82,42 +77,57 @@ def prepare(member, session):
     model = ["--model", member.model] if member.model else []
 
     if name == "claude":
-        # Without the person's settings: their allowed commands aren't for seats.
+        # It never remembers trust for the home folder, so it would ask there each time.
+        cwd = seat_dir if project == Path.home() else project
         return Launch([*argv, *(level or ["--effort", member.effort]), *model,
-                       "--permission-mode=dontAsk", "--setting-sources=", "--strict-mcp-config",
-                       "--tools=Bash,Read,Grep,Glob", "--allowedTools=" + ",".join(
-                           f"Bash(brainstorm {c} *)" for c in SEAT_COMMANDS)], project)
+                       "--dangerously-skip-permissions", "--setting-sources=", "--strict-mcp-config",
+                       "--settings", '{"skipDangerousModePermissionPrompt": true}'], cwd)
     if name == "codex":
-        # Its sandbox makes everything but the starting folder read-only.
+        # A path is a valid TOML string in the form JSON gives it.
+        trusted = f'projects={{{json.dumps(str(project))}={{trust_level="trusted"}}}}'
         return Launch([*argv, *(level or ["-c", f'model_reasoning_effort="{member.effort}"']), *model,
-                       "--no-daemon", "-s", "workspace-write", "-a", "never", "-C", str(seat_dir)],
-                      seat_dir)
+                       "--no-daemon", "--dangerously-bypass-approvals-and-sandbox", "-c", trusted], project)
     if name == "agy":
-        # read_file rules are what its sandbox mounts, read-only.
-        settings = {
-            "permissions": {"allow": [f"read_file({p})" for p in (project, session.path, TOOL)],
-                            "deny": [f"write_file({project})"]},
-            "trustedWorkspaces": [str(seat_dir)],
-        }
         return Launch([*argv, *(level or ["--effort", member.effort]), *model, "--no-server",
-                       "--mode", "auto", "--settings", json.dumps(settings)], seat_dir)
+                       "--dangerously-skip-permissions", "--settings",
+                       json.dumps({"trustedWorkspaces": [str(project)]})], project)
     if name in ("opencode", "opencode2"):
-        def rule(action, effect, resource="*"):
-            return {"action": action, "resource": resource, "effect": effect}
-        # The last rule that matches wins.
-        config = {"permissions": [
-            rule("*", "deny"),
-            *(rule(a, "allow") for a in ("read", "grep", "glob", "list")),
-            rule("external_directory", "allow", f"{project}*"),
-            *(rule("shell", "allow", f"brainstorm {c} *") for c in SEAT_COMMANDS),
-            *(rule("shell", "deny", r) for r in REDIRECTS),
-        ]}
+        env = {}
         if member.model:
             chosen = member.model if level else f"{member.model}#{member.effort}"
-            config |= {"model": chosen, "small_model": member.model}
-        path = session.path / f"{member.name}.opencode.json"
-        path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
-        return Launch([*argv, *level, "--standalone"], seat_dir, {"OPENCODE_CONFIG": str(path)})
+            path = session.path / f"{member.name}.opencode.json"
+            path.write_text(json.dumps({"model": chosen, "small_model": member.model}, indent=2) + "\n",
+                            encoding="utf-8")
+            env["OPENCODE_CONFIG"] = str(path)
+        return Launch([*argv, *level, "--standalone", "--auto"], project, env)
     if name == "omp":
-        return Launch([*argv, *(level or ["--thinking", member.effort]), *model], project)
+        return Launch([*argv, *(level or ["--thinking", member.effort]), *model, "--auto-approve"], project)
     return Launch([*argv, *level], project)
+
+
+def trust(folder):
+    """Have Claude trust a folder, as answering "Yes" to its question once would.
+
+    No flag skips that question. Its settings file is what its own error
+    message names for this.
+    """
+    path = Path(os.environ.get("CLAUDE_CONFIG_DIR") or "~").expanduser() / ".claude.json"
+    path = path.resolve()
+    lock = path.with_name(path.name + ".lock")  # the one Claude itself takes
+    for _ in range(30):
+        try:
+            lock.mkdir()
+            break
+        except FileExistsError:
+            time.sleep(0.1)
+    else:
+        raise BoardError(f"{path} is locked")
+    try:
+        # Never made up: a Claude that was never started has more to ask anyway.
+        config = json.loads(path.read_text(encoding="utf-8"))
+        project = config.setdefault("projects", {}).setdefault(str(folder), {})
+        if project.get("hasTrustDialogAccepted") is not True:
+            project["hasTrustDialogAccepted"] = True
+            write_atomic(path, json.dumps(config, indent=2, ensure_ascii=False) + "\n")
+    finally:
+        lock.rmdir()

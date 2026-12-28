@@ -7,8 +7,8 @@
         rejected/*                            outbox files the server couldn't use
         cursor                                last log entry the seat has read
 
-Seats hand posts over as files because a sandboxed model can't reach a local
-server. A post enters the log only when the server collects it, so the blind
+Seats hand posts over as files, so that it works whatever a CLI allows its
+model to reach. A post enters the log only when the server collects it, so the blind
 first round is simply a round that is collected once everyone has posted.
 """
 
@@ -27,7 +27,7 @@ from pathlib import Path
 HUMAN = "human"
 RESERVED = {HUMAN, "all", "system"}
 MAX_POST_BYTES = 256 * 1024
-# What a model may run; everything else is for the person.
+# The commands for models; the others are for the person.
 SEAT_COMMANDS = ("read", "post", "vote", "continue", "propose", "ask-human", "summary")
 SEAT_KINDS = {"message", "pass", "vote"}
 CHAIR_KINDS = {"continue", "propose", "ask", "summary"}
@@ -57,8 +57,11 @@ def now():
 
 
 def write_atomic(path, text):
+    """Replace a file in one go. It keeps its permissions."""
     tmp = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
+    with open(tmp, "x", encoding="utf-8") as f:
+        if path.exists():
+            os.fchmod(f.fileno(), stat.S_IMODE(path.stat().st_mode))
         f.write(text)
         f.flush()
         os.fsync(f.fileno())
