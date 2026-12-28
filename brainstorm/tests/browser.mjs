@@ -166,6 +166,30 @@ try {
   await tapInto("stop");
   await check("and it stops", `${text("phase")}.includes("waiting for you") && ${text("hint")}.startsWith("Stopped")`);
 
+  // A scroll event in the middle of a resize, as it can happen when the keyboard opens.
+  await check("a resize doesn't stop it following", `(async () => {
+    const log = document.getElementById("log");
+    log.scrollTop = log.scrollHeight;
+    await new Promise((done) => setTimeout(done, 100));
+    log.style.maxHeight = "150px";
+    log.dispatchEvent(new Event("scroll"));
+    await new Promise((done) => setTimeout(done, 100));
+    const followed = ${atEnd};
+    log.style.maxHeight = "";
+    await new Promise((done) => setTimeout(done, 100));
+    return followed && ${atEnd}; })()`);
+  await check("scrolling back does", `(async () => {
+    const log = document.getElementById("log");
+    log.scrollTop = 0;
+    await new Promise((done) => setTimeout(done, 100));
+    log.style.maxHeight = "150px";
+    await new Promise((done) => setTimeout(done, 100));
+    const stayed = log.scrollTop === 0;
+    log.style.maxHeight = "";
+    log.scrollTop = log.scrollHeight;
+    await new Promise((done) => setTimeout(done, 100));
+    return stayed; })()`);
+
   // With a keyboard.
   await send("Emulation.setTouchEmulationEnabled", { enabled: false });
   await size(1200, 800);

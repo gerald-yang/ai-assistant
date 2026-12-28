@@ -416,16 +416,23 @@ function mark(seat) {
   return [seat.state === "starting" ? "○ starting" : "○ ready", ""];
 }
 
+const sizeOf = (box) => `${box.clientWidth}x${box.clientHeight}`;
+let logSize = "";
 const toEnd = () => { $("log").scrollTop = $("log").scrollHeight; };
 
 $("newest").onclick = toEnd;
 $("log").onscroll = () => {
   const log = $("log");
-  board.pinned = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+  const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+  // While the size changes, being away from the end isn't the person's doing.
+  if (atEnd || logSize === sizeOf(log)) board.pinned = atEnd;
   if (board.pinned) $("newest").hidden = true;
 };
 // The keyboard opening, the box growing, the phone turning: keep the newest message in view.
-new ResizeObserver(() => { if (board.pinned) toEnd(); }).observe($("log"));
+new ResizeObserver(() => {
+  logSize = sizeOf($("log"));
+  if (board.pinned) toEnd();
+}).observe($("log"));
 
 // Taking part
 
