@@ -2,12 +2,31 @@
 
 Several models and you, discussing a topic on one board in Herdr.
 
-**Status:** step 3 of 5. The server runs whole discussions with real models in Herdr tabs. There is no board to look at yet, only the API.
+```sh
+brainstorm/setup.sh          # once
+cd ~/some/project            # what the models may read
+brainstorm                   # in a Herdr tab: this tab becomes the board
+```
+
+The models open in tabs beside it. Type a topic, and they discuss it until they agree on a conclusion, have a question for you, or run out of rounds.
+
+| On the board | |
+|---|---|
+| any text | A message to everyone, at any time. Shift+Enter or Ctrl+J starts a new line |
+| `/stop`, or Esc twice | Stop everyone; nobody goes on until you speak |
+| `/next` | Don't wait any longer: end this round, or start another |
+| `/summarize` | A summary for you. `/summarize share` sends it to the models too |
+| Ctrl+G | Open the tab of a model that needs you |
+| `/quit`, or Ctrl+Q | Close the board. The discussion carries on |
+
+`brainstorm --seats codex,agy` picks seats, and `brainstorm --session ID` comes back to a session.
+
+**Status:** step 4 of 5. `/done` and the final file are still to come, and a session can't be continued after its server stops.
 
 1. **Log, seat files, `read` and `post`** (done)
 2. **Server: rounds, votes, `/summarize`, HTTP API** (done)
 3. **Launch in Herdr tabs, using `config.toml`** (done)
-4. Terminal board, using only the API
+4. **Terminal board, using only the API** (done)
 5. Finish, final file, export, resume
 
 ## Seat commands
@@ -28,10 +47,11 @@ Add `--session ID` when several brainstorms are running.
 ## Server
 
 ```sh
-brainstorm/setup.sh          # once
 brainstorm server            # the models in config.toml, in Herdr tabs
 brainstorm server --fake     # scripted seats, no model calls
 ```
+
+The board starts one in a hidden terminal (`hc attach brainstorm-server`) if none is running. It runs until you stop it (`hc kill brainstorm-server`), and has to be restarted after an update or a change to the config.
 
 It prints its address; `/docs` there describes the API. Requests need the token from `~/.local/share/brainstorm/token`:
 
@@ -78,5 +98,5 @@ A session is a folder in `~/.local/share/brainstorm/sessions` (`BRAINSTORM_HOME`
 ## Tests
 
 ```sh
-python3 -m unittest discover -s brainstorm/tests
+~/.local/share/brainstorm/venv/bin/python -m unittest discover -s brainstorm/tests
 ```

@@ -1,4 +1,4 @@
-"""The brainstorm command. Models run all of it but `server`, from their own shell."""
+"""Brainstorm with several models. Without a command: open a board in this terminal."""
 
 import argparse
 import json
@@ -83,6 +83,11 @@ def cmd_post(args):
     print("Posted. End your turn now; you'll be woken when there is more.")
 
 
+def cmd_board(args):
+    from .board import open_board
+    open_board(args.open, args.seats and [s.strip() for s in args.seats.split(",")])
+
+
 def cmd_server(args):
     from .server import serve
     serve(fake=args.fake)
@@ -90,7 +95,11 @@ def cmd_server(args):
 
 def build_parser():
     parser = argparse.ArgumentParser(prog="brainstorm", description=__doc__)
-    commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
+    parser.set_defaults(run=cmd_board)
+    # Not `session`: the commands below have a --session too, and would reset it.
+    parser.add_argument("--session", dest="open", metavar="ID", help="come back to this session")
+    parser.add_argument("--seats", metavar="A,B", help="only these seats from the config")
+    commands = parser.add_subparsers(dest="command", metavar="COMMAND")
 
     seat = argparse.ArgumentParser(add_help=False)
     seat.add_argument("--as", dest="seat", required=True, metavar="SEAT", help="your seat's name")

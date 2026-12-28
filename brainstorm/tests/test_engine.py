@@ -28,6 +28,9 @@ class Driver:
     def state(self, name):
         return self.states[name]
 
+    def terminal(self, name):
+        return None
+
     def wake(self, name, text):
         self.states[name] = Status("working")
         self.wakes.append((name, text))

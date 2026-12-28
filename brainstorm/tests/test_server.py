@@ -11,6 +11,12 @@ import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from brainstorm.client import Client, Unreachable  # noqa: E402
+from brainstorm.store import BoardError  # noqa: E402
 
 CLI = Path(__file__).resolve().parents[1] / "bin" / "brainstorm"
 VENV = Path("~/.local/share/brainstorm/venv/bin/python").expanduser()
@@ -110,6 +116,28 @@ class Server(unittest.TestCase):
         self.assertEqual(self.call("POST", path + "/stop")["reason"], "stopped")
         self.assertEqual(self.call("POST", path + "/next")["round"], 2)
         self.assertEqual(self.call("GET", path)["topic"], "hi")
+
+    def test_front_page(self):
+        with urllib.request.urlopen(self.url + "/", timeout=5) as response:
+            self.assertIn(b"brainstorm is running", response.read())
+
+    def test_client(self):
+        with mock.patch.dict(os.environ, {"BRAINSTORM_HOME": str(self.home)}):
+            c = Client()
+            c.connect()
+            session = c.call("POST", "/sessions", {"folder": str(self.home), "topic": "hi",
+                                                   "seats": ["codex"]})
+            seen = []
+            for event, data in c.follow(session["id"], 0):
+                seen.append((event, data.get("seq")))
+                if event == "status" and data["reason"] == "concluded":
+                    break
+            self.assertEqual([n for e, n in seen if e == "entry"], list(range(1, seen[-2][1] + 1)))
+            with self.assertRaisesRegex(BoardError, "no session 'nope'"):
+                c.session("nope")
+            self.stop()
+            with self.assertRaises(Unreachable):
+                c.sessions()
 
     def test_refusals(self):
         self.assertEqual(self.status_of("GET", "/sessions", token="wrong"), 401)

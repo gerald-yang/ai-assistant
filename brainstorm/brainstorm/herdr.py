@@ -34,10 +34,11 @@ def hc(*args, timeout=30):
     return done.stdout
 
 
-def app(command, **args):
-    done = subprocess.run(["herdr-app", "do", command, json.dumps(args)],
-                          capture_output=True, text=True, timeout=10)
-    return done.returncode == 0
+def app(*args):
+    done = subprocess.run(["herdr-app", *args], capture_output=True, text=True, timeout=10)
+    if done.returncode:
+        raise BoardError(done.stderr.strip() or f"herdr-app {args[0]} failed")
+    return done.stdout
 
 
 class Ask:
@@ -88,6 +89,9 @@ class HerdrDriver:
         seat = self.seats[name]
         with self.lock:
             return self._state(seat)
+
+    def terminal(self, name):
+        return self.seats[name].address
 
     def wake(self, name, text):
         seat = self.seats[name]
@@ -203,18 +207,18 @@ class HerdrDriver:
 
     def _open_all(self):
         """One at a time, so the tabs come in the config's order."""
-        new = self.space is None
-        self.space = self.space or "sp" + secrets.token_hex(16)
+        names = {}
+        if self.space is None:
+            self.space = "sp" + secrets.token_hex(16)
+            names[self.space] = self._space_name()
+        self._thread(self._name, names)
         while (name := self.opening.get()) is not None:
             seat = self.seats[name]
             try:
-                self._open(seat)
+                names[self._open(seat)] = name
             except (BoardError, OSError, subprocess.TimeoutExpired, ValueError) as e:
                 with self.lock:
                     seat.gone = f"it didn't start: {e}"
-                continue
-            if new:
-                new = not self._name("space.rename", self.space, self._space_name())
 
     def _open(self, seat):
         what = self.launches[seat.member.name]
@@ -231,15 +235,33 @@ class HerdrDriver:
         hc("run", "--bg", "--no-parent", "--no-notify", "--json", "--cwd", str(what.cwd),
            *(x for k, v in labels.items() for x in ("--label", f"{k}={v}")),
            "--", "env", *(f"{k}={v}" for k, v in env.items()), program, *what.argv[1:])
-        self._name("tab.rename", tab, seat.member.name)
+        return tab
 
-    def _name(self, command, target, name):
-        # Herdr shows a labelled terminal a moment after it starts.
-        for _ in range(20):
-            if app(command, id=target, name=name):
-                return True
-            time.sleep(0.1)
-        return False  # no window open; the seat works all the same
+    def _name(self, wanted):
+        """Name the new space and tabs, for as long as it takes Herdr to show them.
+
+        A name given while Herdr is still adding tabs can get lost, so this
+        looks at what came of it. Later names are the person's to give.
+        """
+        right = 0
+        for _ in range(60):
+            if self.closed.wait(0.25):
+                return
+            todo = dict(wanted)
+            try:
+                for space in json.loads(app("ls"))["spaces"]:
+                    for kind, item in [("space", space), *(("tab", t) for t in space["tabs"])]:
+                        name = todo.get(item["id"])
+                        if name and item["name"] != name:
+                            app("do", f"{kind}.rename", json.dumps({"id": item["id"], "name": name}))
+                        elif name:
+                            del todo[item["id"]]
+            except (BoardError, OSError, ValueError, KeyError, subprocess.TimeoutExpired):
+                continue  # no window open; the seats work all the same
+            expected = len(self.seats) + (self.space in wanted)
+            right = right + 1 if not todo and len(wanted) == expected else 0
+            if right == 4:
+                return
 
     def _space_name(self):
         topic = " ".join(self.session.info["topic"].split())

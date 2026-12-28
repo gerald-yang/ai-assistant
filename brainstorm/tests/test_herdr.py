@@ -85,7 +85,7 @@ class Seats(Case):
             patch = mock.patch.object(herdr.HerdrDriver, target)
             patch.start()
             self.addCleanup(patch.stop)
-        for name, value in (("hc", self.hc), ("app", lambda *a, **k: True)):
+        for name, value in (("hc", self.hc), ("app", self.app)):
             patch = mock.patch.object(herdr, name, value)
             patch.start()
             self.addCleanup(patch.stop)
@@ -102,6 +102,24 @@ class Seats(Case):
             raise self.turn
         return {"send": json.dumps({"turn": self.turn, "started": True}),
                 "read": "Error: bad setting\n\n"}.get(args[0], "{}")
+
+    def app(self, *args):
+        if args[0] == "ls":
+            tabs = [{"id": i, "name": n} for i, n in self.tabs.items()]
+            return json.dumps({"spaces": [{"id": "sp1", "name": "mine", "tabs": tabs}]})
+        given = json.loads(args[2])
+        self.renames += 1
+        if self.renames > 1:  # Herdr loses the first
+            self.tabs[given["id"]] = given["name"]
+        return "{}"
+
+    def test_names_are_given_until_they_stick(self):
+        self.renames, self.tabs = 0, {"tb1": "3", "tb2": None, "other": "logs"}
+        self.driver.space = "sp1"
+        self.driver.seats = dict.fromkeys(["codex", "agy"], self.driver.seats["codex"])
+        with mock.patch.object(self.driver.closed, "wait", return_value=False):
+            self.driver._name({"tb1": "codex", "tb2": "agy"})
+        self.assertEqual(self.tabs, {"tb1": "codex", "tb2": "agy", "other": "logs"})
 
     def event(self, kind, **data):
         self.driver.on_event({"method": "event",

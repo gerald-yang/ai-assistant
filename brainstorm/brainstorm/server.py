@@ -16,22 +16,20 @@ import sys
 import traceback
 from pathlib import Path
 
-from . import config, launch
+from . import config, launch, venv
 from .store import BoardError, NotFound, Session, home, write_atomic
 
 TICK = 0.25  # seconds
 KEEP_ALIVE = 15
-VENV_PYTHON = Path("~/.local/share/brainstorm/venv/bin/python").expanduser()
 
 try:
     import uvicorn
     from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request
-    from fastapi.responses import JSONResponse, StreamingResponse
+    from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+    from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
     from pydantic import BaseModel
 except ImportError as e:
-    if VENV_PYTHON.exists() and Path(sys.prefix) != VENV_PYTHON.parents[1]:
-        os.execv(VENV_PYTHON, [str(VENV_PYTHON), *sys.argv])
-    raise BoardError(f"the server needs {e.name}; run brainstorm/setup.sh") from e
+    venv.enter(e)
 
 from .engine import Run  # noqa: E402
 from .fake import FakeDriver  # noqa: E402
@@ -146,9 +144,24 @@ def stored(session):
             ("topic", "folder", "human", "created", "state")}, "running": False}
 
 
+HOME_PAGE = """<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>brainstorm</title>
+<meta name="viewport" content="width=device-width">
+<style>body { font: 1rem/1.5 system-ui; max-width: 36rem; margin: 4rem auto; padding: 0 1rem;
+color-scheme: light dark }</style>
+<h1>brainstorm is running</h1>
+<p>There is no web board yet. To start a brainstorm, type <code>brainstorm</code> in a Herdr tab.</p>
+<p><a href="/docs">The API</a>. Its Authorize button takes the token from
+<code>~/.local/share/brainstorm/token</code>.</p>
+</html>
+"""
+
+
 def create_app(board, token):
-    def authorize(authorization: str = Header("")):
-        if not secrets.compare_digest(authorization.encode(), f"Bearer {token}".encode()):
+    bearer = HTTPBearer(auto_error=False, description="The contents of the token file")
+
+    def authorize(given: HTTPAuthorizationCredentials | None = Depends(bearer)):
+        if not given or not secrets.compare_digest(given.credentials.encode(), token.encode()):
             raise HTTPException(401, "wrong or missing token", {"WWW-Authenticate": "Bearer"})
 
     @contextlib.asynccontextmanager
@@ -162,6 +175,10 @@ def create_app(board, token):
     @app.exception_handler(BoardError)
     async def refused(request: Request, error: BoardError):
         return JSONResponse({"detail": str(error)}, 404 if isinstance(error, NotFound) else 409)
+
+    @app.get("/", response_class=HTMLResponse, include_in_schema=False)
+    async def front_page():
+        return HOME_PAGE
 
     api = APIRouter(prefix="/api/v1", dependencies=[Depends(authorize)])
 

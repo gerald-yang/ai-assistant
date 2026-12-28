@@ -29,6 +29,9 @@ class FakeDriver:
     def state(self, name):
         return self.states[name]
 
+    def terminal(self, name):
+        return None
+
     def wake(self, name, text):
         cancelled = threading.Event()
         self.turns[name] = cancelled

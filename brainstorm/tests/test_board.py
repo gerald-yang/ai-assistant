@@ -1,0 +1,258 @@
+"""The board, with a stand-in for the server. Needs Textual:
+
+    ~/.local/share/brainstorm/venv/bin/python -m unittest discover -s brainstorm/tests
+"""
+
+import importlib.util
+import json
+import queue
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+if not importlib.util.find_spec("textual"):
+    raise unittest.SkipTest("needs brainstorm's own Python; see the top of this file")
+
+from textual.widgets import Markdown, Static  # noqa: E402
+
+from brainstorm import board, client  # noqa: E402
+from brainstorm.client import Unreachable  # noqa: E402
+from brainstorm.store import BoardError  # noqa: E402
+
+
+def snapshot(**changes):
+    def seat(name, role="seat", **more):
+        return {"name": name, "role": role, "state": "ready", "detail": "", "answer": None,
+                "terminal": f"t-{name}", "effort": "high", "model": None, **more}
+    return {"id": "s1", "topic": "", "human": "gerald", "running": True, "state": "waiting",
+            "reason": "topic", "phase": None, "round": 0, "round_limit": 0, "proposal": None,
+            "summary_pending": False,
+            "seats": [seat("chair", "chair"), seat("codex"), seat("agy", effort=None)], **changes}
+
+
+def entry(seq, sender, text="", kind="message", to="all", **fields):
+    return {"seq": seq, "from": sender, "text": text, "kind": kind, "to": to, **fields}
+
+
+class StubClient:
+    def __init__(self):
+        self.events = queue.Queue()
+        self.calls = []
+        self.followed = []
+        self.down = False
+        self.refuse = None
+        self.stored = snapshot()
+        self.entries = []
+
+    def find(self):
+        if self.down:
+            raise Unreachable("down")
+
+    def session(self, session_id):
+        return self.stored
+
+    def follow(self, session_id, after):
+        self.followed.append(after)
+        while (event := self.events.get()) is not None:
+            yield event
+
+    def call(self, method, path, body=None):
+        if method == "GET":
+            return self.entries
+        self.calls.append((path.removeprefix("/sessions/s1"), body))
+        if self.refuse:
+            raise BoardError(self.refuse)
+
+
+class BoardTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.client = StubClient()
+        self.app = board.Board(self.client, snapshot())
+        running = self.app.run_test(size=(80, 30))
+        self.pilot = await running.__aenter__()
+        self.addAsyncCleanup(running.__aexit__, None, None, None)
+        self.addCleanup(self.client.events.put, None)
+        patch = mock.patch.object(board.time, "sleep", lambda s: None)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    async def until(self, check):
+        for _ in range(200):
+            await self.pilot.pause(0.01)
+            if check():
+                return
+        self.fail(f"timed out; the screen says:\n{self.text()}")
+
+    async def show(self, *entries, **changes):
+        for e in entries:
+            self.client.events.put(("entry", e))
+        self.client.events.put(("status", snapshot(**changes, mark=len(self.client.calls))))
+        await self.until(lambda: self.app.session.get("mark") is not None
+                         and self.app.last == max([self.app.last, *(e["seq"] for e in entries)])
+                         and self.client.events.empty())
+        await self.pilot.pause(0.05)
+
+    def text(self, of="*"):
+        parts = []
+        for widget in self.app.query(of):
+            if type(widget) is Static:
+                parts.append(str(widget.render()))
+            elif isinstance(widget, Markdown):
+                parts.append(widget.source)
+        return "\n".join(parts)
+
+    async def type(self, text, *keys):
+        self.app.query_one(board.Prompt).insert(text)
+        await self.pilot.press(*(keys or ("enter",)))
+        await self.pilot.pause(0.05)
+
+    async def test_what_is_typed(self):
+        await self.type("first line")
+        await self.type("two", "ctrl+j")
+        await self.type("lines")
+        await self.type(" /etc/hosts looks odd")
+        await self.type("/etc/hosts looks odd")
+        await self.type("/stop")
+        await self.type("/summarize share")
+        await self.type("/summarize")
+        await self.type("   ")
+        await self.until(lambda: len(self.client.calls) == 7)
+        self.assertCountEqual(self.client.calls, [
+            ("/messages", {"text": "first line"}), ("/messages", {"text": "two\nlines"}),
+            ("/messages", {"text": "/etc/hosts looks odd"}),
+            ("/messages", {"text": "/etc/hosts looks odd"}),
+            ("/stop", None), ("/summarize", {"share": True}), ("/summarize", {"share": False})])
+
+    async def test_mistyped_commands_are_not_sent(self):
+        for text in ("/stopp", "/stop now", "/done"):
+            self.app.query_one(board.Prompt).clear()
+            await self.type(text)
+            self.assertEqual(self.app.query_one(board.Prompt).text, text)
+        self.assertEqual(self.client.calls, [])
+
+    async def test_a_refused_message_comes_back(self):
+        self.client.refuse = "session s1 isn't running"
+        await self.type("a long thought")
+        await self.until(lambda: self.app.query_one(board.Prompt).text == "a long thought")
+
+    async def test_discussion(self):
+        await self.show(
+            entry(1, "human", "**as typed**"),
+            entry(2, "system", kind="round", to="human", round=1),
+            entry(3, "codex", "line one\nline two\x1b[2J\x07"),
+            entry(4, "system", "took too long", kind="absent", to="human", seat="agy"),
+            entry(5, "chair", "use X", kind="propose", proposal=1),
+            entry(6, "codex", "", kind="pass"),
+            entry(7, "codex", "fine", kind="vote", vote="yes", proposal=1),
+            entry(8, "chair", "so far", kind="summary", to="human", upto=5, hidden=2),
+            entry(9, "system", "without a vote from agy", kind="state", to="human",
+                  state="waiting", reason="concluded"),
+            topic="Cache X?", round=2, round_limit=6, reason="concluded")
+        text = self.text()
+        for part in ("gerald  #1", "**as typed**", "── Round 1 ──", "line one  \nline two[2J",
+                     "agy is out of this round: took too long", "chair ♛  proposes P1",
+                     "has nothing to add", "votes yes on P1", "2 answers still hidden, only you",
+                     "Everyone who voted agrees", "(without a vote from agy)",
+                     "round 2/6 · waiting for you", "Cache X?"):
+            self.assertIn(part, text)
+        self.assertNotIn("\x1b", text)
+
+    async def test_seats_line(self):
+        seats = snapshot()["seats"]
+        seats[1] |= {"state": "working", "answer": "waiting"}
+        seats[2] |= {"state": "ready", "answer": "in"}
+        await self.show(state="discussing", phase="seats", round=2, round_limit=6, seats=seats,
+                        proposal={"number": 1, "result": "open", "votes": {"agy": "no"}})
+        line = self.text("#seats").replace("\u00a0", " ")
+        self.assertIn("codex high ● working", line)
+        self.assertIn("agy effort n/a ✓ answered", line)
+        self.assertIn("voting on P1: 0 yes, 1 no", self.text("#title"))
+
+    async def test_escape_twice_stops(self):
+        await self.pilot.press("escape", "escape")
+        await self.pilot.pause(0.05)
+        self.assertEqual(self.client.calls, [])  # nothing is going on
+        await self.show(state="discussing", phase="seats")
+        await self.pilot.press("escape")
+        await self.pilot.pause(0.05)
+        self.assertEqual(self.client.calls, [])
+        await self.pilot.press("escape")
+        await self.until(lambda: self.client.calls == [("/stop", None)])
+
+    async def test_blocked_seat(self):
+        seats = snapshot()["seats"]
+        seats[1] |= {"state": "blocked"}
+        await self.show(seats=seats)
+        self.assertIn("codex needs you: Ctrl+G", self.text("#hint"))
+        done = subprocess.CompletedProcess([], 0, "{}", "")
+        with mock.patch.object(board.subprocess, "run", return_value=done) as run:
+            await self.pilot.press("ctrl+g")
+            await self.until(lambda: run.called)
+        self.assertEqual(run.call_args[0][0][-1], "t-codex")
+
+    async def test_lost_connection(self):
+        await self.show(entry(1, "human", "hi"), topic="hi")
+        self.client.down = True
+        self.client.events.put(None)
+        await self.until(lambda: "isn't answering" in self.text("#hint"))
+        self.client.down = False
+        await self.until(lambda: len(self.client.followed) > 1)
+        self.assertEqual(self.client.followed[-1], 1)  # only what it hasn't seen
+        await self.show(entry(1, "human", "hi"), entry(2, "codex", "welcome back"), topic="hi")
+        self.assertEqual(self.text().count("gerald  #1"), 1)
+        self.assertIn("welcome back", self.text())
+
+    async def test_session_that_is_no_longer_running(self):
+        await self.show(entry(1, "human", "hi"))
+        self.client.stored = {"id": "s1", "topic": "hi", "human": "gerald", "running": False,
+                              "state": "suspended"}
+        self.client.entries = [entry(2, "codex", "last words")]
+        self.client.events.put(None)
+        await self.until(lambda: "last words" in self.text())
+        self.assertIn("isn't running any more", self.text("#hint"))
+
+    async def test_follows_the_end_unless_scrolled_back(self):
+        await self.show(*(entry(n, "codex", f"message {n}") for n in range(1, 40)))
+        log = self.app.log_view
+        await self.until(lambda: log.max_scroll_y and log.scroll_y == log.max_scroll_y)
+        log.scroll_to(y=0, animate=False)
+        await self.pilot.pause(0.05)
+        await self.show(entry(40, "codex", "one more"))
+        self.assertLess(log.scroll_y, 5)
+
+
+class Starting(unittest.TestCase):
+    def test_starts_a_server_only_when_there_is_none(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.dict(client.os.environ, {"BRAINSTORM_HOME": tmp}):
+            c = client.Client()
+            # An address left behind by a server that is gone.
+            (Path(tmp) / "server.json").write_text(json.dumps({"url": "http://127.0.0.1:1"}))
+            (Path(tmp) / "token").write_text("x")
+            with mock.patch.object(client.time, "sleep"), \
+                    mock.patch.object(client, "start_server") as start:
+                with self.assertRaisesRegex(BoardError, "didn't start"):
+                    c.connect()
+                self.assertEqual(start.call_count, 1)
+                with mock.patch.object(client.Client, "sessions", return_value=[]):
+                    c.connect()
+                self.assertEqual(start.call_count, 1)
+
+    def test_own_space(self):
+        answer = subprocess.CompletedProcess([], 0, '{"labels": {"herdr.space": "sp1"}}', "")
+        with mock.patch.dict(board.os.environ, {"HC_TERMINAL_ID": "t1"}), \
+                mock.patch.object(board.shutil, "which", return_value="/bin/hc"), \
+                mock.patch.object(board.subprocess, "run", return_value=answer):
+            self.assertEqual(board.own_space(), "sp1")
+        with mock.patch.dict(board.os.environ):
+            board.os.environ.pop("HC_TERMINAL_ID", None)
+            self.assertIsNone(board.own_space())
+
+
+if __name__ == "__main__":
+    unittest.main()

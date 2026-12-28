@@ -1,5 +1,5 @@
 #!/bin/bash
-# Sets up the Python environment the brainstorm server runs in, and the command.
+# Sets up the Python environment of the brainstorm server and board, and the command.
 set -e
 here=$(dirname "$(realpath "$0")")
 venv=~/.local/share/brainstorm/venv
