@@ -456,13 +456,12 @@ def tailscale_address():
 
 def listen(addresses):
     """A socket and a URL for each address; Tailscale is left out while it's off."""
-    sockets, urls = [], []
+    sockets, urls, off = [], [], False
     try:
         for wanted, port in addresses:
             host = tailscale_address() if wanted == "tailscale" else wanted
             if not host:
-                print("brainstorm: Tailscale is off, so only this computer can connect. "
-                      "Restart the server once it's on.", file=sys.stderr, flush=True)
+                off = True
                 continue
             sock = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET)
             sockets.append(sock)
@@ -475,7 +474,10 @@ def listen(addresses):
             urls.append({"url": f"http://{name}:{sock.getsockname()[1]}",
                          "local": ipaddress.ip_address(host).is_loopback})
         if not sockets:
-            raise BoardError("there is no address to listen on")
+            raise BoardError("Tailscale is off, and the config has no other address to listen on")
+        if off:
+            print("brainstorm: Tailscale is off, so only this computer can connect. "
+                  "Restart the server once it's on.", file=sys.stderr, flush=True)
     except BaseException:
         for sock in sockets:
             sock.close()

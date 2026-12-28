@@ -53,8 +53,8 @@ This opens the board in your browser, and shows a link and a QR code for your ph
 Signing in:
 
 - Each link signs in one browser and works once, within 5 minutes. The browser stays signed in for 90 days. To sign out every browser, delete `~/.local/share/brainstorm/token` and restart the server.
-- `listen` in the config says where the server can be reached: by default from this computer and over Tailscale. Other addresses are refused. Whoever is signed in can start models with full access to this computer, so everyone else on your Tailscale network still needs a link.
-- Tailscale has to be on when the server starts.
+- `listen` in the config says where the server can be reached: by default only at this computer's Tailscale address, which this computer uses as well. `127.0.0.1` can be added; other addresses are refused. Whoever is signed in can start models with full access to this computer, so everyone else on your Tailscale network still needs a link.
+- Tailscale has to be on, for the terminal board too.
 
 ## Seat commands
 
@@ -85,7 +85,7 @@ The board and `brainstorm web` start it by themselves if it isn't running. In th
 It prints its addresses; `/docs` there describes the API. Requests need the token from `~/.local/share/brainstorm/token`:
 
 ```sh
-api=http://127.0.0.1:8020/api/v1
+api=http://$(tailscale ip -4):8020/api/v1
 auth="Authorization: Bearer $(cat ~/.local/share/brainstorm/token)"
 curl -H "$auth" --json '{"folder": "'$PWD'", "topic": "How should we cache X?"}' $api/sessions
 curl -H "$auth" -N $api/sessions/ID/events          # follow it live

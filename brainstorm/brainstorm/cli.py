@@ -234,8 +234,10 @@ def cmd_web(args):
     client.connect()
     links = client.call("POST", "/links")
     minutes = links["expires_in"] // 60
-    local = next((link["url"] for link in links["links"] if link["local"]), None)
     remote = next((link["url"] for link in links["links"] if not link["local"]), None)
+    # This computer's browser gets a link of its own: each works only once.
+    here = next((link["url"] for link in links["links"] if link["local"]), None) \
+        or client.call("POST", "/links")["links"][0]["url"]
     if remote:
         print("On your phone or another computer on Tailscale, open this:\n")
         print(f"  {remote}\n")
@@ -243,9 +245,8 @@ def cmd_web(args):
             segno.make(remote, error="l").terminal(compact=True, border=2)
     else:
         print("Only this computer can connect: the server isn't listening on Tailscale.")
-    if local:
-        opened = not args.no_open and webbrowser.open(local)
-        print("Opened in this computer's browser." if opened else f"On this computer:\n\n  {local}\n")
+    opened = not args.no_open and webbrowser.open(here)
+    print("Opened in this computer's browser." if opened else f"On this computer:\n\n  {here}\n")
     print(f"Each link signs in one browser, within {minutes} minutes. Don't share them.")
 
 

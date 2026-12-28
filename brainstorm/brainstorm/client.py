@@ -35,7 +35,7 @@ class Client:
             time.sleep(0.1)
             if self._try():
                 return False
-        raise BoardError("the server didn't start; run `brainstorm server` to see why")
+        raise BoardError("the server didn't start; is Tailscale on? `brainstorm server` shows why")
 
     def _try(self):
         try:

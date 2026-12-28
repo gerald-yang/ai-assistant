@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import test_server  # noqa: E402
 
-from brainstorm import config  # noqa: E402
+from brainstorm import cli, config  # noqa: E402
 from brainstorm.signin import COOKIE_LASTS, LINK_LASTS, SignIn  # noqa: E402
 from brainstorm.store import BoardError, LogWriter, Session  # noqa: E402
 
@@ -95,7 +95,7 @@ class Listening(unittest.TestCase):
             sockets, urls = server.listen((("tailscale", 0), ("127.0.0.1", 0)))
             sockets[0].close()
             self.assertEqual([u["local"] for u in urls], [True])
-            with self.assertRaisesRegex(BoardError, "no address"):
+            with self.assertRaisesRegex(BoardError, "Tailscale is off"):
                 server.listen((("tailscale", 0),))
 
 
@@ -139,6 +139,20 @@ class Web(test_server.Server):
         self.stop()
         self.start()
         self.assertEqual(self.ask("GET", "/api/v1/sessions", Cookie=cookie).status, 200)
+
+    def test_each_browser_gets_its_own_link(self):
+        out = subprocess.run([sys.executable, test_server.CLI, "web", "--no-open"], env=self.env,
+                             capture_output=True, text=True).stdout
+        self.assertIn(f"On this computer:\n\n  {self.url}/#login=", out)
+        client = mock.Mock()
+        client.call.side_effect = [{"expires_in": 300, "links": [{"url": f"http://ts/#login={n}", "local": False}]}
+                                   for n in (1, 2)]
+        with mock.patch("brainstorm.client.Client", return_value=client), \
+                mock.patch.object(cli.webbrowser, "open", return_value=True) as opened, \
+                mock.patch("builtins.print") as printed:
+            cli.cmd_web(mock.Mock(no_open=False))
+        opened.assert_called_once_with("http://ts/#login=2")
+        self.assertIn("http://ts/#login=1", str(printed.call_args_list))
 
     def test_options(self):
         self.assertEqual(self.call("GET", "/options")["folders"], [])
