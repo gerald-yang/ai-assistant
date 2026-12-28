@@ -21,7 +21,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_server  # noqa: E402
 
 from brainstorm import cli, config  # noqa: E402
-from brainstorm.signin import COOKIE_LASTS, LINK_LASTS, SignIn  # noqa: E402
+from brainstorm.signin import (  # noqa: E402
+    COOKIE_LASTS, LINK_LASTS, Devices, SignIn, needs_no_sign_in)
 from brainstorm.store import BoardError, LogWriter, Session  # noqa: E402
 
 CHROME = next(filter(None, map(shutil.which, ("google-chrome", "chromium", "chromium-browser"))), None)
@@ -60,6 +61,46 @@ class Cookies(unittest.TestCase):
             self.assertFalse(self.signin.valid(forged), forged)
         self.now += COOKIE_LASTS
         self.assertFalse(self.signin.valid(cookie))
+
+
+class WhoGetsIn(unittest.TestCase):
+    def test_rules(self):
+        mine, other, lan, here = "100.64.0.1", "100.64.0.2", "192.168.1.5", "127.0.0.1"
+        for rule, let_in in (("always", []), ("others", [mine, here]), ("never", [mine, other, here])):
+            self.assertEqual([a for a in (mine, other, lan, here) if needs_no_sign_in(rule, a, {mine, lan})],
+                             [a for a in (mine, other, lan, here) if a in let_in], rule)
+
+    def test_own_devices(self):
+        status = {"Self": {"UserID": 1, "TailscaleIPs": ["100.64.0.1", "fd7a::1"]}, "Peer": {
+            "a": {"UserID": 1, "TailscaleIPs": ["100.64.0.2"]}, "b": {"UserID": 2, "TailscaleIPs": ["100.64.0.3"]},
+            "c": {"UserID": 1, "TailscaleIPs": ["100.64.0.4"], "Tags": ["tag:ci"]},
+            "d": {"UserID": 1, "TailscaleIPs": None}}}
+        now = [0]
+        devices = Devices(clock=lambda: now[0])
+
+        def answer(*args, **kwargs):
+            return subprocess.CompletedProcess([], 0, json.dumps(status))
+        with mock.patch("brainstorm.signin.subprocess.run", side_effect=answer) as run:
+            self.assertEqual([f"100.64.0.{n}" in devices for n in range(1, 5)], [True, True, False, False])
+            self.assertEqual(run.call_count, 1)
+            del status["Peer"]["a"]  # taken off the network
+            now[0] = devices.FRESH + 1
+            self.assertNotIn("100.64.0.2", devices)
+            run.side_effect = FileNotFoundError
+            now[0] *= 3
+            self.assertNotIn("100.64.0.1", devices)  # can't say: sign in
+
+    def test_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "c.toml"
+            with mock.patch.dict(os.environ, {"BRAINSTORM_CONFIG": str(path)}):
+                self.assertEqual(config.load().sign_in, "others")
+                for text, wanted in (("", "always"), ('sign_in = "never"', "never")):
+                    path.write_text(f'[api]\nlisten = "127.0.0.1:1"\n{text}\n')
+                    self.assertEqual(config.load().sign_in, wanted)
+                path.write_text('[api]\nlisten = "127.0.0.1:1"\nsign_in = false\n')
+                with self.assertRaisesRegex(BoardError, "sign_in must be one of"):
+                    config.load()
 
 
 class Listening(unittest.TestCase):
@@ -145,14 +186,39 @@ class Web(test_server.Server):
                              capture_output=True, text=True).stdout
         self.assertIn(f"On this computer:\n\n  {self.url}/#login=", out)
         client = mock.Mock()
-        client.call.side_effect = [{"expires_in": 300, "links": [{"url": f"http://ts/#login={n}", "local": False}]}
+        client.call.side_effect = [{"expires_in": 300, "sign_in": "always", "links": [{"url": f"http://ts/#login={n}", "local": False}]}
                                    for n in (1, 2)]
         with mock.patch("brainstorm.client.Client", return_value=client), \
                 mock.patch.object(cli.webbrowser, "open", return_value=True) as opened, \
                 mock.patch("builtins.print") as printed:
-            cli.cmd_web(mock.Mock(no_open=False))
+            cli.cmd_web(mock.Mock(no_open=False, link=False))
         opened.assert_called_once_with("http://ts/#login=2")
         self.assertIn("http://ts/#login=1", str(printed.call_args_list))
+
+    def test_without_signing_in(self):
+        path = Path(self.env["BRAINSTORM_CONFIG"])
+        path.write_text(path.read_text() + 'sign_in = "others"\n')
+        self.stop()
+        self.start()
+        host = urllib.parse.urlsplit(self.url).netloc
+        self.assertEqual(json.loads(self.ask("GET", "/api/v1/login").body), {"allowed": True, "signed_in": False})
+        self.assertEqual(self.ask("GET", "/api/v1/sessions").status, 200)
+        new = {"folder": str(self.home), "seats": ["codex"]}
+        # Other sites still can't use this browser, not even with a name that points here.
+        for headers in ({}, {"Origin": "http://evil.example"}, {"Origin": "null"}):
+            self.assertEqual(self.ask("POST", "/api/v1/sessions", new, **headers).status, 403)
+        evil = {"Host": "evil.example", "Origin": "http://evil.example"}
+        self.assertEqual(self.ask("GET", "/api/v1/sessions", **evil).status, 401)
+        self.assertEqual(self.ask("POST", "/api/v1/sessions", new, **evil).status, 401)
+        self.assertEqual(self.ask("GET", "/api/v1/sessions", Host=host, **{"X-Forwarded-For": "8.8.8.8"}).status, 200)
+        self.assertEqual(self.ask("POST", "/api/v1/sessions", new, Origin=self.url).status, 201)
+        self.assertEqual(self.ask("POST", "/api/v1/links", Origin=self.url).status, 401)
+
+        def web(*args):
+            return subprocess.run([sys.executable, test_server.CLI, "web", "--no-open", *args], env=self.env,
+                                  capture_output=True, text=True).stdout
+        self.assertNotIn("#login=", web())
+        self.assertIn("#login=", web("--link"))
 
     def test_options(self):
         self.assertEqual(self.call("GET", "/options")["folders"], [])

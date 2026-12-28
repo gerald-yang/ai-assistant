@@ -232,12 +232,11 @@ def cmd_web(args):
         venv.enter(e)
     client = Client()
     client.connect()
-    links = client.call("POST", "/links")
-    minutes = links["expires_in"] // 60
-    remote = next((link["url"] for link in links["links"] if not link["local"]), None)
-    # This computer's browser gets a link of its own: each works only once.
-    here = next((link["url"] for link in links["links"] if link["local"]), None) \
-        or client.call("POST", "/links")["links"][0]["url"]
+    given = client.call("POST", "/links")
+    free = given["sign_in"] != "always" and not args.link  # just the address will do
+    links = [(link["url"].partition("#")[0] if free else link["url"], link["local"]) for link in given["links"]]
+    remote = next((url for url, local in links if not local), None)
+    here = next((url for url, local in links if local), None) or remote
     if remote:
         print("On your phone or another computer on Tailscale, open this:\n")
         print(f"  {remote}\n")
@@ -245,9 +244,19 @@ def cmd_web(args):
             segno.make(remote, error="l").terminal(compact=True, border=2)
     else:
         print("Only this computer can connect: the server isn't listening on Tailscale.")
-    opened = not args.no_open and webbrowser.open(here)
-    print("Opened in this computer's browser." if opened else f"On this computer:\n\n  {here}\n")
-    print(f"Each link signs in one browser, within {minutes} minutes. Don't share them.")
+    if not args.link or not remote:
+        if here == remote and not free:
+            # Each link works only once, so this computer's browser needs another.
+            here = client.call("POST", "/links")["links"][0]["url"]
+        opened = not args.no_open and webbrowser.open(here)
+        if opened:
+            print("Opened in this computer's browser.")
+        elif here != remote:
+            print(f"On this computer:\n\n  {here}\n")
+    if not free:
+        print(f"Each link signs in one browser, within {given['expires_in'] // 60} minutes. Don't share them.")
+    elif given["sign_in"] == "others":
+        print("Your own devices don't have to sign in. For someone else's: brainstorm web --link")
 
 
 def build_parser():
@@ -303,6 +312,8 @@ def build_parser():
 
     web = commands.add_parser("web", help="open the web board, here or on your phone")
     web.add_argument("--no-open", action="store_true", help="only show the links")
+    web.add_argument("--link", action="store_true",
+                     help="show a link that signs in another device, and don't open the browser")
     web.set_defaults(run=cmd_web)
 
     server = commands.add_parser("server", help="start or stop the board's server",

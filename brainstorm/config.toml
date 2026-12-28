@@ -10,9 +10,14 @@ turn_timeout = 300              # seconds
 output_dir   = "~/brainstorms"
 
 [api]
-# Only this computer's Tailscale address. Browsers sign in with `brainstorm web`.
+# Only this computer's Tailscale address.
 # "127.0.0.1:8020" can be added, to have it on this computer while Tailscale is off.
 listen = ["tailscale:8020"]
+# Which browsers have to sign in, with a link from `brainstorm web --link`:
+#   "others"  only devices on Tailscale that aren't yours
+#   "never"   none: everyone on your Tailscale network can use the models, and so this computer
+#   "always"  all of them
+sign_in = "others"
 
 # Moderates and writes summaries. Doesn't vote: Claude's opinion is its seat's.
 [chair]

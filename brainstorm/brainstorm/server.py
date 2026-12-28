@@ -37,7 +37,7 @@ except ImportError as e:
 from .engine import Run  # noqa: E402
 from .fake import FakeDriver  # noqa: E402
 from .herdr import HerdrDriver  # noqa: E402
-from .signin import COOKIE_LASTS, LINK_LASTS, SignIn  # noqa: E402
+from .signin import COOKIE_LASTS, LINK_LASTS, Devices, SignIn, needs_no_sign_in  # noqa: E402
 
 
 class NewSession(BaseModel):
@@ -244,6 +244,8 @@ class PageFiles(StaticFiles):
 
 def create_app(board, token, urls):
     signin = SignIn(token)
+    devices = Devices()
+    hosts = {url["url"].partition("//")[2] for url in urls}
     bearer = HTTPBearer(auto_error=False, description="The contents of the token file")
 
     def with_token(given: HTTPAuthorizationCredentials | None = Depends(bearer)):
@@ -254,11 +256,19 @@ def create_app(board, token, urls):
         """Whether our own page sent this. Browsers attach the cookie for other ports' pages too."""
         return request.headers.get("origin") == f"{request.url.scheme}://{request.headers.get('host')}"
 
+    def welcome(request):
+        """Whether this device needs no sign-in."""
+        # Another site's name could be made to point here; its pages would then count as ours.
+        return (request.headers.get("host") in hosts
+                and needs_no_sign_in(board.settings.sign_in, request.client.host, devices))
+
     def authorize(request: Request,
                   given: HTTPAuthorizationCredentials | None = Depends(bearer)):
-        if given or not signin.valid(request.cookies.get(signin.cookie_name)):
-            with_token(given)
-        elif request.method != "GET" and not own_page(request):
+        if given:
+            return with_token(given)
+        if not signin.valid(request.cookies.get(signin.cookie_name)) and not welcome(request):
+            raise HTTPException(401, "sign in first", {"WWW-Authenticate": "Bearer"})
+        if request.method != "GET" and not own_page(request):
             raise HTTPException(403, "this didn't come from brainstorm's own page")
 
     @contextlib.asynccontextmanager
@@ -283,7 +293,13 @@ def create_app(board, token, urls):
     async def new_links():
         """Links that sign a browser in, one for each address. Each works once."""
         return {"links": [{**url, "url": f"{url['url']}/#login={signin.code()}"} for url in urls],
-                "expires_in": LINK_LASTS}
+                "expires_in": LINK_LASTS, "sign_in": board.settings.sign_in}
+
+    @app.get("/api/v1/login")
+    def login_state(request: Request):
+        """Whether this browser may come in, and whether it does so with a cookie."""
+        cookie = signin.valid(request.cookies.get(signin.cookie_name))
+        return {"allowed": cookie or welcome(request), "signed_in": cookie}
 
     @app.post("/api/v1/login", status_code=204)
     async def login(given: Login, response: Response):
@@ -416,7 +432,8 @@ async def follow(live, last):
 
 class Server(uvicorn.Server):
     def __init__(self, board, app, urls):
-        super().__init__(uvicorn.Config(app, log_level="warning", timeout_graceful_shutdown=2))
+        super().__init__(uvicorn.Config(app, log_level="warning", timeout_graceful_shutdown=2,
+                                        proxy_headers=False))
         self.board = board
         self.urls = urls
 

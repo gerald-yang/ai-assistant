@@ -41,19 +41,21 @@ brainstorm kill ID           # end a running session, or remove one that isn't r
 ## On the web
 
 ```sh
-brainstorm web               # --no-open only shows the links
+brainstorm web               # --no-open only shows the address
+brainstorm web --link        # to sign in a device that has to
 ```
 
-This opens the board in your browser, and shows a link and a QR code for your phone or another computer on your Tailscale network. It can do what the terminal board does: start, follow, resume and finish a brainstorm, and take part in it. Both can be open on the same session.
+This opens the board in your browser, and shows the address and a QR code for your phone or another computer on your Tailscale network. It can do what the terminal board does: start, follow, resume and finish a brainstorm, and take part in it. Both can be open on the same session.
 
 - Enter sends and Shift+Enter starts a new line; on a phone Enter starts a new line and the button sends. The terminal board's commands, like `/summarize share`, work in the message box too.
 - A session started here opens its models in a Herdr space of its own. If a model needs you, for instance to sign in, the page says so, but you answer in its Herdr tab.
 
 
-Signing in:
+Who gets in:
 
+- `sign_in` in the config says who has to sign in. With `"others"`, your own devices on Tailscale don't, and someone else's needs a link. With `"never"`, everyone on your Tailscale network gets in, and with `"always"` every browser needs a link. A shared or tagged device counts as someone else's.
 - Each link signs in one browser and works once, within 5 minutes. The browser stays signed in for 90 days. To sign out every browser, delete `~/.local/share/brainstorm/token` and restart the server.
-- `listen` in the config says where the server can be reached: by default only at this computer's Tailscale address, which this computer uses as well. `127.0.0.1` can be added; other addresses are refused. Whoever is signed in can start models with full access to this computer, so everyone else on your Tailscale network still needs a link.
+- `listen` in the config says where the server can be reached: by default only at this computer's Tailscale address, which this computer uses as well. `127.0.0.1` can be added; other addresses are refused. Whoever gets in can start models with full access to this computer.
 - Tailscale has to be on, for the terminal board too.
 
 ## Seat commands
@@ -122,7 +124,7 @@ If a model needs you all the same, for instance to sign in, its state is `blocke
 | omp | `--auto-approve` |
 | any other | Its own settings; put its flags in `argv` |
 
-They are told not to change anything unless you ask them to, but nothing enforces that. A model can also be misled by what it reads, such as a file in the project or a web page. Anyone signed in to the web board can use the models, and so this computer.
+They are told not to change anything unless you ask them to, but nothing enforces that. A model can also be misled by what it reads, such as a file in the project or a web page. Anyone who gets in to the web board can use the models, and so this computer.
 
 Signing in to a CLI can't be skipped: do that once in a terminal. What the models post goes to every seated provider.
 

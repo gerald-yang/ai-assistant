@@ -534,12 +534,13 @@ async function route() {
   if (code && !(await signIn(code))) return;
   if (!code && $("app").hidden) {
     try {
-      await call("/sessions");
-    } catch (error) {
-      if (error.status !== 401) signedOut("The server isn't answering. Reload the page to try again.");
-      return;
+      if (!(await call("/login")).allowed) return signedOut();
+    } catch {
+      return signedOut("The server isn't answering. Reload the page to try again.");
     }
   }
+  // Nothing to sign out of on a device that is let in anyway.
+  call("/login").then((state) => { $("signout").hidden = !state.signed_in; }, () => {});
   $("signin").hidden = true;
   $("signin-why").textContent = "";
   $("app").hidden = false;
