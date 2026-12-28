@@ -45,6 +45,8 @@
     "ctrl-shift-x": "pane.close",
     "ctrl-shift-z": "pane.zoom",
     "ctrl-shift-l": "layout.switch",
+    "alt-[": "space.prev",
+    "alt-]": "space.next",
     "f2": "tab.new",
     "f3": "tab.prev",
     "f4": "tab.next",
