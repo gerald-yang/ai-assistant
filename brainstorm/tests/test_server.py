@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -171,6 +172,31 @@ class Server(unittest.TestCase):
         self.assertEqual(self.call("POST", path + "/resume")["reason"], "resumed")
         self.assertEqual(self.call("POST", path + "/messages", {"text": "x"})["text"], "x")
         self.assertEqual(self.call("GET", path)["round"], 2)
+
+    def cli(self, *args):
+        done = subprocess.run([sys.executable, CLI, *args], env=self.env, capture_output=True, text=True)
+        return done.stdout + done.stderr
+
+    def test_list_and_kill(self):
+        ids = [self.new(topic=t, seats=["codex"])["id"] for t in ("Cache X?", "Tabs or spaces?")]
+        out = self.cli("list")
+        for session_id, topic in zip(ids, ("Cache X?", "Tabs or spaces?")):
+            self.assertRegex(out, rf"(?m)^{session_id} +(round \d|waiting for you) .*  {re.escape(topic)}$")
+        self.assertIn(f"Killed {ids[0]}", self.cli("kill", ids[0]))
+        out = self.cli("list")
+        self.assertNotIn(ids[0], out)
+        self.assertIn(ids[1], out)
+        self.assertRegex(self.cli("list", "--all"), rf"{ids[0]} +killed")
+        path = f"/sessions/{ids[0]}"
+        self.assertEqual(self.status_of("POST", path + "/messages", {"text": "x"}), 409)
+        self.assertEqual(self.call("GET", path + "/messages")[0]["text"], "Cache X?")
+        # A killed session can be resumed, and one whose server stopped can be killed.
+        self.assertTrue(self.call("POST", path + "/resume")["running"])
+        self.stop()
+        self.start()
+        self.assertIn(f"Killed {ids[1]}", self.cli("kill", ids[1]))
+        self.assertRegex(self.cli("list", "--all"), rf"{ids[1]} +killed")
+        self.assertIn("no session", self.cli("kill", "nope"))
 
     def test_finish(self):
         path = f"/sessions/{self.new(topic='Cache X?', seats=['codex'])['id']}"

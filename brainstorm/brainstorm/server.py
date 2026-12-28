@@ -98,8 +98,9 @@ class Live:
     def end(self):
         """The session is finished: let everyone go."""
         self.end_streams()
-        self.run.driver.end()
+        ending = self.run.driver.end()
         self.run.close()
+        return ending
 
     def tick(self):
         if self.run.state == "finished":
@@ -165,6 +166,21 @@ class Board:
             raise
         live = self.live[session.id] = Live(run, members)
         return live
+
+    async def kill(self, session_id):
+        """End a session's models without a summary or a file. It can still be resumed."""
+        if live := self.live.pop(session_id, None):
+            ending = live.end()
+            live.run.session.update(state="killed")
+            if ending:  # so that resuming it right away doesn't find them
+                await asyncio.to_thread(ending.join, 10)
+            return live.run.session
+        session = Session.open(session_id)
+        if session.finished:
+            raise BoardError(f"session {session_id} is finished already")
+        await asyncio.to_thread(self.driver.end_stopped, session_id)  # models that outlived their server
+        session.update(state="killed")
+        return session
 
     def get(self, session_id):
         if live := self.live.get(session_id):
@@ -328,6 +344,10 @@ def create_app(board, token, urls):
         live.run.finish(how is None or how.summary)
         live.publish()
         return live.snapshot()
+
+    @api.post("/sessions/{session_id}/kill")
+    async def kill(session_id: str):
+        return stored(await board.kill(session_id))
 
     @api.post("/sessions/{session_id}/resume")
     async def resume(session_id: str, where: Resume | None = None):

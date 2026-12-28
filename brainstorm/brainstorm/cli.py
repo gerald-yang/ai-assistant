@@ -3,11 +3,14 @@
 import argparse
 import json
 import os
+import shutil
 import sys
+import unicodedata
 import webbrowser
+from datetime import datetime
 from pathlib import Path
 
-from .store import HUMAN, BoardError, Session, home
+from .store import HUMAN, SEAT_COMMANDS, BoardError, LogWriter, Session, home
 
 
 def find_session(session_id):
@@ -94,6 +97,71 @@ def cmd_server(args):
     serve(fake=args.fake)
 
 
+def fit(text, width):
+    """Cut to a number of terminal columns; Chinese characters and such take two."""
+    used = keep = 0
+    for i, char in enumerate(text, 1):
+        used += 2 if unicodedata.east_asian_width(char) in "WF" else 1
+        if used < width:
+            keep = i  # still room for the dots
+        if used > width:
+            return text[:keep] + "…"
+    return text
+
+
+def describe(s):
+    if not s["running"]:
+        return {"finished": "finished", "killed": "killed"}.get(s["state"], "stopped")
+    if blocked := [seat["name"] for seat in s["seats"] if seat["state"] == "blocked"]:
+        return f"{', '.join(blocked)} needs you"
+    if s["state"] == "waiting":
+        return "waiting for you"
+    return f"round {s['round']}" if s["state"] == "discussing" else s["state"]
+
+
+def cmd_list(args):
+    from .client import Client, Unreachable
+    from .export import clean
+    try:
+        sessions = Client().sessions()
+    except Unreachable:  # then nothing is running, whatever a crash left behind
+        sessions = [{**s.info, "id": s.id, "running": False} for s in Session.all()]
+    shown = [s for s in sessions if s["running"] or args.all]
+    shown.sort(key=lambda s: (s["running"], s["created"]), reverse=True)
+    rows = [(s["id"], describe(s), datetime.fromisoformat(s["created"]).astimezone().strftime("%b %d %H:%M"),
+             Path(s["folder"]).name, " ".join(clean(s["topic"]).split()) or "(no topic yet)") for s in shown]
+    if rows:
+        rows.insert(0, ("SESSION", "STATE", "STARTED", "FOLDER", "TOPIC"))
+        widths = [max(len(row[i]) for row in rows) for i in range(4)]
+        room = shutil.get_terminal_size().columns if sys.stdout.isatty() else sys.maxsize
+        for row in rows:
+            line = "  ".join([*(cell.ljust(width) for cell, width in zip(row, widths)), row[4]])
+            print(fit(line, room))
+    else:
+        print("No brainstorms yet." if args.all or not sessions else "No brainstorm is running.")
+    stopped = sum(not s["running"] and s["state"] != "finished" for s in sessions)
+    if stopped and not args.all:
+        print(f"\n{stopped} stopped or killed; `brainstorm list --all` shows them, "
+              "and `brainstorm --session ID` resumes one.")
+
+
+def cmd_kill(args):
+    from .client import Client, Unreachable
+    session = Session.open(args.id)
+    try:
+        Client().call("POST", f"/sessions/{session.id}/kill")
+    except Unreachable:
+        # No server, but the models' tabs can still be open. The log's lock
+        # tells a server that is gone from one that is only slow.
+        from .herdr import kill_terminals
+        with LogWriter(session):
+            if session.finished:
+                raise BoardError(f"session {session.id} is finished already") from None
+            kill_terminals(session.id)
+            session.update(state="killed")
+    print(f"Killed {session.id}. The chat is kept; to go on with it: brainstorm --session {session.id}")
+
+
 def cmd_web(args):
     from .client import Client
     try:
@@ -161,6 +229,14 @@ def build_parser():
         command = commands.add_parser(name, parents=[seat, text], help=about)
         command.set_defaults(run=cmd_post, kind=kind)
 
+    listing = commands.add_parser("list", help="show the running sessions")
+    listing.add_argument("--all", action="store_true", help="stopped, killed and finished ones too")
+    listing.set_defaults(run=cmd_list)
+
+    kill = commands.add_parser("kill", help="end a session: its models stop and their tabs close")
+    kill.add_argument("id", metavar="ID", help="as `brainstorm list` shows it")
+    kill.set_defaults(run=cmd_kill)
+
     web = commands.add_parser("web", help="open the web board, here or on your phone")
     web.add_argument("--no-open", action="store_true", help="only show the links")
     web.set_defaults(run=cmd_web)
@@ -181,6 +257,8 @@ def main(argv=None):
             parser.error(f"unrecognized arguments: {' '.join(rest)}")
         args.text += rest
     try:
+        if "BRAINSTORM_SEAT" in os.environ and args.command not in SEAT_COMMANDS:
+            raise BoardError("only the person can do this, not a seat")
         args.run(args)
     except (BoardError, OSError, UnicodeError) as e:
         print(f"brainstorm: {e}", file=sys.stderr)

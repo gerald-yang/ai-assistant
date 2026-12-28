@@ -12,7 +12,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from brainstorm import store  # noqa: E402
+from brainstorm import cli, store  # noqa: E402
 from brainstorm.store import BoardError, LogWriter, Session  # noqa: E402
 
 CLI = str(ROOT / "bin" / "brainstorm")
@@ -43,6 +43,32 @@ class Case(unittest.TestCase):
     def run_cli(self, *args, stdin="", cwd=None):
         return subprocess.run([sys.executable, CLI, *args], input=stdin, text=True,
                               capture_output=True, cwd=cwd or self.tmp)
+
+
+class Managing(Case):
+    def test_without_a_server(self):
+        with mock.patch.dict(os.environ, {"BRAINSTORM_HOME": str(self.tmp / "none")}):
+            self.assertIn("No brainstorms yet", self.run_cli("list", "--all").stdout)
+        self.session = self.new("Cache\n\x1b[2J X?")
+        out = self.run_cli("list").stdout  # it says "waiting", but nothing runs it
+        self.assertIn("No brainstorm is running", out)
+        self.assertIn("2 stopped or killed", out)
+        out = self.run_cli("list", "--all").stdout
+        self.assertRegex(out, rf"{self.session.id} +stopped .* Cache \[2J X\?\n")
+        with self.writer():
+            self.assertIn("already being run", self.run_cli("kill", self.session.id).stderr)
+        self.assertIn("no session 'nope'", self.run_cli("kill", "nope").stderr)
+        self.session.update(state="finished")
+        self.assertIn("finished already", self.run_cli("kill", self.session.id).stderr)
+
+    def test_not_for_seats(self):
+        with mock.patch.dict(os.environ, {"BRAINSTORM_SEAT": "claude"}):
+            for command in (["list"], ["kill", "x"], ["web"], ["server"], []):
+                self.assertIn("only the person", self.run_cli(*command).stderr)
+
+    def test_fit(self):
+        self.assertEqual([cli.fit("abcdef", 6), cli.fit("abcdef", 5), cli.fit("快取要怎麼做", 7)],
+                         ["abcdef", "abcd…", "快取要…"])
 
 
 class Discussion(Case):

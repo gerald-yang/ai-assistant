@@ -26,6 +26,8 @@ from pathlib import Path
 HUMAN = "human"
 RESERVED = {HUMAN, "all", "system"}
 MAX_POST_BYTES = 256 * 1024
+# What a model may run; everything else is for the person.
+SEAT_COMMANDS = ("read", "post", "vote", "continue", "propose", "ask-human", "summary")
 SEAT_KINDS = {"message", "pass", "vote"}
 CHAIR_KINDS = {"continue", "propose", "ask", "summary"}
 _NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
@@ -113,7 +115,7 @@ class Session:
 
     @property
     def running(self):
-        return self.info["state"] not in ("finished", "suspended")
+        return self.info["state"] not in ("finished", "suspended", "killed")
 
     def update(self, **changes):
         self.info.update(changes)

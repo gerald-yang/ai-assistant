@@ -1,6 +1,6 @@
 """How each CLI is started: its effort and model, and what it may touch.
 
-A seat may read the project and run `brainstorm`, and nothing else. Every CLI
+A seat may read the project and post to the board, and nothing else. Every CLI
 has its own way to say that, so the limits live here and not in the config,
 where leaving one out would be easy to miss.
 """
@@ -13,7 +13,7 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .store import BoardError
+from .store import SEAT_COMMANDS, BoardError
 
 TOOL = Path(__file__).resolve().parents[1]
 CLAUDE = ("low", "medium", "high", "xhigh", "max")
@@ -85,7 +85,8 @@ def prepare(member, session):
         # Without the person's settings: their allowed commands aren't for seats.
         return Launch([*argv, *(level or ["--effort", member.effort]), *model,
                        "--permission-mode=dontAsk", "--setting-sources=", "--strict-mcp-config",
-                       "--tools=Bash,Read,Grep,Glob", "--allowedTools=Bash(brainstorm *)"], project)
+                       "--tools=Bash,Read,Grep,Glob", "--allowedTools=" + ",".join(
+                           f"Bash(brainstorm {c} *)" for c in SEAT_COMMANDS)], project)
     if name == "codex":
         # Its sandbox makes everything but the starting folder read-only.
         return Launch([*argv, *(level or ["-c", f'model_reasoning_effort="{member.effort}"']), *model,
@@ -108,7 +109,7 @@ def prepare(member, session):
             rule("*", "deny"),
             *(rule(a, "allow") for a in ("read", "grep", "glob", "list")),
             rule("external_directory", "allow", f"{project}*"),
-            rule("shell", "allow", "brainstorm *"),
+            *(rule("shell", "allow", f"brainstorm {c} *") for c in SEAT_COMMANDS),
             *(rule("shell", "deny", r) for r in REDIRECTS),
         ]}
         if member.model:

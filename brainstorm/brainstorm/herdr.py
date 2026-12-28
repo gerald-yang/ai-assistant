@@ -41,6 +41,16 @@ def app(*args):
     return done.stdout
 
 
+def kill_terminals(session_id):
+    """End every model of a session, whichever server started it. Their tabs close."""
+    found = json.loads(hc("ls", "--json", "--label", f"{LABEL}={session_id}"))["terminals"]
+    for terminal in found:
+        try:
+            hc("kill", terminal["address"])
+        except BoardError:
+            pass  # it's gone already
+
+
 class Ask:
     """A message on its way to a seat, until the turn it starts is over."""
 
@@ -78,7 +88,7 @@ class HerdrDriver:
         self.opening = queue.Queue()
         self.closed = threading.Event()
         self.events = None
-        self._thread(self._open_all)
+        self.opener = self._thread(self._open_all)
         self._thread(self._follow)
 
     # What the engine calls. Nothing here waits.
@@ -120,15 +130,18 @@ class HerdrDriver:
 
     def end(self):
         self.close()
-        self._thread(self._kill_all)
+        return self._thread(self._kill_all)
 
     def _kill_all(self):
-        for seat in self.seats.values():
-            if seat.address and seat.gone is None:
-                try:
-                    hc("kill", seat.address)
-                except (BoardError, OSError, subprocess.TimeoutExpired):
-                    pass  # it's gone already
+        self.opener.join()  # or a tab that is just opening would stay
+        try:
+            kill_terminals(self.session.id)
+        except (BoardError, OSError, ValueError, KeyError, subprocess.TimeoutExpired):
+            traceback.print_exc()
+
+    @staticmethod
+    def end_stopped(session_id):
+        kill_terminals(session_id)
 
     # Status
 
@@ -222,7 +235,9 @@ class HerdrDriver:
     # Slow work, on threads of its own
 
     def _thread(self, target, *args):
-        threading.Thread(target=target, args=args, daemon=True).start()
+        thread = threading.Thread(target=target, args=args, daemon=True)
+        thread.start()
+        return thread
 
     def _open_all(self):
         """One at a time, so the tabs come in the config's order."""
@@ -234,6 +249,8 @@ class HerdrDriver:
         self._thread(self._name, names)
         while (name := self.opening.get()) is not None:
             seat = self.seats[name]
+            if self.closed.is_set():
+                return
             if seat.attached:
                 continue
             try:
@@ -262,7 +279,7 @@ class HerdrDriver:
         program = shutil.which(what.argv[0], path=path)
         if not program:
             raise BoardError(f"{what.argv[0]} isn't installed")
-        env = {"PATH": path, **what.env}
+        env = {"PATH": path, "BRAINSTORM_SEAT": seat.member.name, **what.env}
         if "BRAINSTORM_HOME" in os.environ:
             env["BRAINSTORM_HOME"] = os.environ["BRAINSTORM_HOME"]
         tab = "tb" + secrets.token_hex(16)

@@ -26,6 +26,15 @@ The models open in tabs beside it. Type a topic, and they discuss it until they 
 
 `/done` writes to `output_dir` in the config, `~/brainstorms` unless you change it, and closes the models' tabs. The discussion in the file is copied from the log, not written by a model.
 
+## Managing sessions
+
+```sh
+brainstorm list              # the running sessions; --all for the others too
+brainstorm kill ID           # stop a session's models and close their tabs
+```
+
+`kill` writes no summary and no file, unlike `/done`. The chat is kept, and `brainstorm --session ID` still resumes it, with models that start again and read it first. It also closes tabs that a stopped server left open. The models can't run these commands.
+
 ## On the web
 
 ```sh
@@ -70,7 +79,7 @@ auth="Authorization: Bearer $(cat ~/.local/share/brainstorm/token)"
 curl -H "$auth" --json '{"folder": "'$PWD'", "topic": "How should we cache X?"}' $api/sessions
 curl -H "$auth" -N $api/sessions/ID/events          # follow it live
 curl -H "$auth" --json '{"text": "hello"}' $api/sessions/ID/messages
-curl -H "$auth" -X POST $api/sessions/ID/stop       # or next, summarize, finish, resume
+curl -H "$auth" -X POST $api/sessions/ID/stop       # or next, summarize, finish, kill, resume
 curl -H "$auth" $api/sessions/ID/export             # the final file's text, at any time
 ```
 
@@ -78,7 +87,8 @@ curl -H "$auth" $api/sessions/ID/export             # the final file's text, at 
 - **next** stops waiting: it ends the current round, or starts another one.
 - **summarize** asks the chair for a summary only you see. `{"share": true}` sends it to the models too.
 - **finish** has the chair write the final summary, saves the file and ends the models. `{"summary": false}` saves it without asking the chair.
-- **resume** takes up a session whose server stopped.
+- **kill** ends the models without a summary or a file.
+- **resume** takes up a session that was killed or whose server stopped.
 
 A session pauses and waits for you with one of these reasons: `topic`, `concluded`, `question`, `round_limit`, `stopped`, `resumed` or `error`.
 
@@ -95,7 +105,7 @@ What keeps a model from changing your project:
 | CLI | How |
 |---|---|
 | codex, agy | Their own sandbox: only the seat's folder is writable |
-| claude | No editing tools; any command but `brainstorm` is refused |
+| claude | No editing tools; any command but the seat commands above is refused |
 | opencode | The same, by matching the command's text, which is weaker than a sandbox |
 | any other | Nothing. It runs with its own settings |
 

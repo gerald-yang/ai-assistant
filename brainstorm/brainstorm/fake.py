@@ -53,6 +53,10 @@ class FakeDriver:
     def end(self):
         self.close()
 
+    @staticmethod
+    def end_stopped(session_id):
+        pass
+
     def _turn(self, name, text, cancelled):
         status = Status("ready")
         try:

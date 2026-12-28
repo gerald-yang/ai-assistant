@@ -51,6 +51,8 @@ class Launching(Case):
         claude, codex, agy = (self.prepare(n) for n in ("claude", "codex", "agy"))
         self.assertIn("--permission-mode=dontAsk", claude.argv)
         self.assertNotIn("Edit", " ".join(claude.argv))
+        self.assertIn("Bash(brainstorm read *),Bash(brainstorm post *),", " ".join(claude.argv))
+        self.assertNotIn("kill", " ".join(claude.argv))
         self.assertEqual(codex.argv[codex.argv.index("-C") + 1], str(codex.cwd))
         self.assertEqual(codex.cwd, self.session.seat("codex").path)
         rules = json.loads(agy.argv[agy.argv.index("--settings") + 1])["permissions"]
@@ -59,6 +61,8 @@ class Launching(Case):
         self.assertEqual(agy.cwd, self.session.seat("agy").path)
         rules = json.loads(Path(self.prepare("opencode").env["OPENCODE_CONFIG"]).read_text())["permissions"]
         self.assertEqual((rules[0]["resource"], rules[0]["effect"]), ("*", "deny"))
+        self.assertIn("brainstorm vote *", [r["resource"] for r in rules])
+        self.assertNotIn("brainstorm *", [r["resource"] for r in rules])
 
 
 class SearchPath(unittest.TestCase):
@@ -239,10 +243,19 @@ class Seats(Case):
             {"address": "t9", "labels": {"seat": "codex"}, "state": "finished"}]})
         self.assertEqual((self.state(), self.driver.terminal("codex")), ("ready", "t10"))
 
-    def test_end_closes_only_what_is_left(self):
+    def test_end_closes_the_tabs_of_this_session(self):
         self.start()
-        self.driver._kill_all()
-        self.assertEqual([a for a in self.sent if a[0] == "kill"], [("kill", "t9")])
+        calls = []
+
+        def hc(*args):
+            calls.append(args)
+            if args == ("kill", "t1"):
+                raise BoardError("it's gone")
+            return json.dumps({"terminals": [{"address": "t1"}, {"address": "t2"}]})
+        with mock.patch.object(herdr, "hc", hc):
+            self.driver._kill_all()
+        self.assertIn(f"brainstorm={self.session.id}", calls[0])
+        self.assertEqual(calls[1:], [("kill", "t1"), ("kill", "t2")])
 
     def test_no_shell_behind_a_seat(self):
         self.driver.space = "sp1"
