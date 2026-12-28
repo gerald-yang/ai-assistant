@@ -299,6 +299,15 @@ def create_app(board, token, urls):
 
     api = APIRouter(prefix="/api/v1", dependencies=[Depends(authorize)])
 
+    @api.get("/options")
+    async def options():
+        """What a new session can be started with."""
+        recent = sorted(Session.all(), key=lambda s: s.info["created"], reverse=True)
+        folders = dict.fromkeys(s.info["folder"] for s in recent)
+        return {"seats": [{"name": s.name, "model": s.model, "effort": launch.effort(s)}
+                          for s in board.settings.seats],
+                "folders": [f for f in folders if Path(f).is_dir()][:20]}
+
     @api.post("/sessions", status_code=201)
     async def create_session(new: NewSession):
         return board.create(new).snapshot()

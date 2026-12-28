@@ -140,6 +140,14 @@ class Web(test_server.Server):
         self.start()
         self.assertEqual(self.ask("GET", "/api/v1/sessions", Cookie=cookie).status, 200)
 
+    def test_options(self):
+        self.assertEqual(self.call("GET", "/options")["folders"], [])
+        self.new(seats=["codex"])
+        options = self.call("GET", "/options")
+        self.assertEqual(options["folders"], [str(self.home)])
+        self.assertIn({"name": "codex", "model": None, "effort": "high"}, options["seats"])
+        self.assertNotIn("chair", [s["name"] for s in options["seats"]])
+
     def test_page(self):
         for path in ("/", "/web/app.js", "/web/vendor/purify.js"):
             response = self.ask("GET", path)
@@ -163,7 +171,7 @@ class Web(test_server.Server):
         given = {"link": self.link(), "used": used, "running": running["id"], "hostile": session.id,
                  "server": self.server.pid, "shots": os.environ.get("BRAINSTORM_SHOTS")}
         done = subprocess.run(["node", str(Path(__file__).with_name("browser.mjs")), CHROME,
-                               json.dumps(given)], capture_output=True, text=True, timeout=110)
+                               json.dumps(given)], capture_output=True, text=True, timeout=170)
         self.assertTrue(done.stdout, done.stderr)
         results = json.loads(done.stdout)
         self.assertGreater(len(results), 20)

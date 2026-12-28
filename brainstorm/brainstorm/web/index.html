@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="color-scheme" content="light dark">
 <title>brainstorm</title>
 <link rel="icon" href="/web/icon.svg">
@@ -22,13 +22,14 @@
 
 <div id="app" hidden>
   <nav id="sessions" aria-label="Sessions">
-    <header><h1>brainstorm</h1><button id="signout" type="button">Sign out</button></header>
+    <header><h1>brainstorm</h1><a id="new" class="button" href="#/new">New</a></header>
     <ul id="session-list"></ul>
-    <p id="no-sessions" hidden>No brainstorms yet. Type <code>brainstorm</code> in a Herdr tab to start one.</p>
+    <p id="no-sessions" hidden>No brainstorms yet.</p>
+    <button id="signout" type="button">Sign out</button>
   </nav>
   <main id="board">
     <header id="top" hidden>
-      <a id="back" href="#/" aria-label="All sessions">‹</a>
+      <a id="back" class="back" href="#/" aria-label="All sessions">‹</a>
       <div><h2 id="topic"></h2><p id="phase"></p></div>
     </header>
     <div id="log" tabindex="0" aria-label="Discussion"><div id="entries"></div></div>
@@ -36,9 +37,41 @@
     <footer id="bottom" hidden>
       <ul id="seats" aria-label="Models"></ul>
       <p id="hint" role="status"></p>
+      <p id="trouble" role="alert"></p>
+      <form id="composer">
+        <textarea id="message" rows="1" aria-label="Message"></textarea>
+        <button id="send" class="main">Send</button>
+      </form>
+      <div id="actions">
+        <button id="stop" type="button">Stop</button>
+        <button id="next" type="button"></button>
+        <button id="summarize" type="button">Summarize</button>
+        <button id="done" type="button">Finish…</button>
+        <button id="resume" class="main" type="button">Resume</button>
+      </div>
     </footer>
-    <p id="pick">Pick a session to read it.</p>
+    <p id="pick">Pick a session, or start a new one.</p>
+    <form id="start" hidden>
+      <h2><a class="back" href="#/" aria-label="All sessions">‹</a> New brainstorm</h2>
+      <label for="new-topic">Topic</label>
+      <textarea id="new-topic" rows="4" placeholder="What should they discuss?"></textarea>
+      <label for="new-folder">Project folder</label>
+      <input id="new-folder" list="folders" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="~/some/project">
+      <datalist id="folders"></datalist>
+      <p class="note">The models can read this folder, but not change it. What they post goes to every model taking part.</p>
+      <fieldset><legend>Models</legend><div id="new-seats"></div></fieldset>
+      <p id="start-trouble" role="alert"></p>
+      <button id="start-button" class="main">Start</button>
+    </form>
   </main>
 </div>
+
+<dialog id="finish" aria-labelledby="finish-title">
+  <h2 id="finish-title">Finish this brainstorm?</h2>
+  <p>The chair writes a final summary. It's saved to a file with the whole discussion, and the models' tabs close.</p>
+  <button id="finish-summary" class="main" type="button">Finish with a summary</button>
+  <button id="finish-plain" type="button">Save without a summary</button>
+  <button id="finish-cancel" type="button">Go back</button>
+</dialog>
 </body>
 </html>

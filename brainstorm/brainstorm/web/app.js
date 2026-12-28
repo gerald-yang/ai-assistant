@@ -12,6 +12,24 @@ const WAITING = {
   error: "Paused because of a problem.",
   resumed: "The server was restarted.",
 };
+const HINTS = {
+  topic: "Send a topic to start.",
+  concluded: "Everyone who voted agrees. Say what to discuss next, or finish.",
+  question: "The chair has a question for you. Your answer resumes the discussion.",
+  round_limit: "That was the last round. Say something, or ask for another round.",
+  stopped: "Stopped. Say something, or ask for another round.",
+  error: "Paused because of a problem. Say something, or try another round.",
+  resumed: "The server was restarted. Say something, or ask for another round.",
+};
+// The terminal board's commands work here too.
+const COMMANDS = {
+  "/stop": ["/stop"],
+  "/next": ["/next"],
+  "/summarize": ["/summarize", { share: false }],
+  "/summarize share": ["/summarize", { share: true }],
+  "/done": ["/finish", { summary: true }],
+  "/done nosummary": ["/finish", { summary: false }],
+};
 const LIST_EVERY = 5000;
 const RETRY = 2000;
 
@@ -46,6 +64,7 @@ const oneLine = (text) => text.split(/\s+/).filter(Boolean).join(" ");
 
 function signedOut(why = "") {
   board.close();
+  if ($("finish").open) $("finish").close();
   $("app").hidden = true;
   $("signin").hidden = false;
   if (why) $("signin-why").textContent = why;
@@ -114,8 +133,11 @@ const board = {
   last: 0,
   stream: null,
   timer: null,
+  pinned: true, // at the newest message, and staying there
+  drafts: new Map(),
 
   close() {
+    if (this.id) this.drafts.set(this.id, $("message").value);
     this.stream?.close();
     clearTimeout(this.timer);
     this.id = this.session = this.stream = null;
@@ -125,6 +147,9 @@ const board = {
     this.close();
     this.id = id;
     this.last = 0;
+    this.pinned = true;
+    $("message").value = this.drafts.get(id) ?? "";
+    this.trouble("");
     $("entries").replaceChildren();
     $("newest").hidden = true;
     $("app").classList.toggle("open", Boolean(id));
@@ -134,13 +159,17 @@ const board = {
     if (id) this.load();
   },
 
+  get path() {
+    return `/sessions/${encodeURIComponent(this.id)}`;
+  },
+
   // Look at the session, then follow it if it's running. Also the way back after a lost connection.
   async load() {
     clearTimeout(this.timer);
     this.stream?.close();
     this.stream = null;
     const id = this.id;
-    const path = `/sessions/${encodeURIComponent(id)}`;
+    const path = this.path;
     try {
       const session = await call(path);
       if (this.id !== id) return;
@@ -198,11 +227,9 @@ const board = {
     entries = entries.filter((e) => e.seq > this.last);
     if (!entries.length) return;
     const log = $("log");
-    const first = this.last === 0;
-    const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
     this.last = entries.at(-1).seq;
     $("entries").append(...entries.map((e) => this.draw(e)));
-    if (first || atEnd) log.scrollTop = log.scrollHeight;
+    if (this.pinned) log.scrollTop = log.scrollHeight;
     else $("newest").hidden = false;
   },
 
@@ -233,6 +260,7 @@ const board = {
   },
 
   show(s) {
+    if (this.session && String(status(s)) !== String(status(this.session))) refreshList();
     this.session = s;
     const topic = oneLine(s.topic) || "No topic yet";
     $("top").hidden = $("bottom").hidden = false;
@@ -250,12 +278,75 @@ const board = {
     }));
     const blocked = (s.seats ?? []).filter((seat) => seat.state === "blocked").map((seat) => seat.name);
     if (s.state === "finished") this.hint(`Finished. Saved to ${s.file}`);
-    else if (!s.running) this.hint(`Not running. To go on with it: brainstorm --session ${s.id}`);
+    else if (!s.running) this.hint("This session isn't running. Resume it to go on.");
     else if (blocked.length) this.hint(`${blocked.join(", ")} needs you, in its Herdr tab.`, "you");
     else if (s.state === "finishing") this.hint("The chair is writing the final summary…");
     else if (s.summary_pending) this.hint("The chair is writing a summary…");
-    else if (s.state === "waiting") this.hint(WAITING[s.reason] ?? "");
+    else if (s.state === "waiting") this.hint(HINTS[s.reason] ?? "");
     else this.hint("");
+    this.offer(s);
+  },
+
+  // Only what would work right now.
+  offer(s) {
+    const begun = s.running && s.last_seq > 0;
+    const finishing = s.state === "finishing";
+    $("composer").hidden = !s.running || finishing;
+    $("message").placeholder = s.reason === "topic" ? "What should they discuss?" : "Message everyone";
+    $("stop").hidden = !s.running || (s.state === "waiting" && !s.summary_pending);
+    $("next").hidden = !begun || finishing;
+    $("next").textContent = s.phase === "seats" ? "End this round" : "Another round";
+    $("summarize").hidden = !begun || finishing || s.summary_pending;
+    $("done").hidden = !begun || finishing;
+    $("resume").hidden = s.running || s.state === "finished";
+    fitHeight($("message"));
+  },
+
+  trouble(text) {
+    $("trouble").textContent = text;
+  },
+
+  // Returns whether it worked. What went wrong shows above the message box.
+  async act(path, body) {
+    const id = this.id;
+    this.trouble("");
+    try {
+      const answer = await post(`${this.path}${path}`, body);
+      // The stream says the same, but may be on its way back.
+      if (this.id === id && answer?.seats) this.show(answer);
+      return true;
+    } catch (error) {
+      if (this.id === id) {
+        this.trouble(error instanceof Refused ? error.message : "The server isn't answering. Try again.");
+      }
+      return false;
+    }
+  },
+
+  async send() {
+    const box = $("message");
+    const typed = box.value;
+    const text = typed.trim();
+    const id = this.id;
+    if (!text || $("send").disabled) return;
+    // A command is a line of its own; with a space in front it's a message.
+    let request = ["/messages", { text }];
+    if (/^\/[a-z]+(\s+[a-z]+)?\s*$/.test(typed)) {
+      request = COMMANDS[text.split(/\s+/).join(" ")];
+      if (!request) {
+        this.trouble(`There is no command ${text}. There are ${Object.keys(COMMANDS).join(", ")}. `
+          + "To send it as a message, put a space in front.");
+        return;
+      }
+    }
+    this.pinned = true;
+    $("send").disabled = true;
+    const sent = await this.act(...request);
+    $("send").disabled = false;
+    if (!sent) return; // it's still in the box
+    if (this.id !== id) this.drafts.delete(id);
+    else if (box.value === typed) box.value = ""; // unless they typed on
+    fitHeight(box);
   },
 
   hint(text, style = "") {
@@ -301,10 +392,108 @@ function mark(seat) {
   return [seat.state === "starting" ? "○ starting" : "○ ready", ""];
 }
 
-$("newest").onclick = () => { $("log").scrollTop = $("log").scrollHeight; };
+const toEnd = () => { $("log").scrollTop = $("log").scrollHeight; };
+
+$("newest").onclick = toEnd;
 $("log").onscroll = () => {
   const log = $("log");
-  if (log.scrollHeight - log.scrollTop - log.clientHeight < 60) $("newest").hidden = true;
+  board.pinned = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+  if (board.pinned) $("newest").hidden = true;
+};
+// The keyboard opening, the box growing, the phone turning: keep the newest message in view.
+new ResizeObserver(() => { if (board.pinned) toEnd(); }).observe($("log"));
+
+// Taking part
+
+function fitHeight(box) {
+  box.style.height = "auto";
+  if (box.scrollHeight) box.style.height = `${box.scrollHeight + box.offsetHeight - box.clientHeight}px`;
+}
+
+const touch = matchMedia("(pointer: coarse)");
+
+$("message").oninput = () => fitHeight($("message"));
+$("message").onkeydown = (event) => {
+  // Enter also picks a word while typing Chinese or Japanese. On a phone it's a new line.
+  if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229 || touch.matches) return;
+  event.preventDefault();
+  board.send();
+};
+$("composer").onsubmit = (event) => {
+  event.preventDefault();
+  board.send();
+};
+
+function button(id, action) {
+  $(id).onclick = async () => {
+    $(id).disabled = true;
+    await action();
+    $(id).disabled = false;
+  };
+}
+
+button("stop", () => board.act("/stop"));
+button("next", () => board.act("/next"));
+button("summarize", () => board.act("/summarize", { share: false }));
+button("resume", async () => {
+  if (await board.act("/resume")) board.load();
+});
+$("done").onclick = () => $("finish").showModal();
+$("finish-cancel").onclick = () => $("finish").close();
+for (const [id, summary] of [["finish-summary", true], ["finish-plain", false]]) {
+  $(id).onclick = () => {
+    $("finish").close();
+    board.act("/finish", { summary });
+  };
+}
+
+// A new session
+
+async function openStart() {
+  $("start-trouble").textContent = "";
+  $("new-seats").replaceChildren(); // not last time's, which would lose a quick click
+  let options;
+  try {
+    options = await call("/options");
+  } catch (error) {
+    $("start-trouble").textContent = error instanceof Refused ? error.message : "The server isn't answering.";
+    return;
+  }
+  $("folders").replaceChildren(...options.folders.map((folder) => {
+    const option = el("option");
+    option.value = folder;
+    return option;
+  }));
+  $("new-folder").value ||= options.folders[0] ?? "";
+  $("new-seats").replaceChildren(...options.seats.map((seat) => {
+    const box = el("input");
+    Object.assign(box, { type: "checkbox", checked: true, value: seat.name });
+    const about = [seat.model, seat.effort && `${seat.effort} effort`].filter(Boolean).join(", ");
+    return el("label", "", box, seat.name, el("span", "", about));
+  }));
+  if (!touch.matches) $("new-topic").focus();
+}
+
+$("start").onsubmit = async (event) => {
+  event.preventDefault();
+  const trouble = (text) => { $("start-trouble").textContent = text; };
+  const topic = $("new-topic").value.trim();
+  const folder = $("new-folder").value.trim();
+  const seats = [...$("new-seats").querySelectorAll("input:checked")].map((box) => box.value);
+  if (!topic) return trouble("Type a topic first.");
+  if (!folder) return trouble("Which folder may the models read?");
+  if (!seats.length) return trouble("Pick at least one model.");
+  trouble("");
+  $("start-button").disabled = true;
+  try {
+    const session = await post("/sessions", { topic, folder, seats });
+    $("new-topic").value = "";
+    location.replace(`#/s/${session.id}`);
+  } catch (error) {
+    trouble(error instanceof Refused ? error.message : "The server isn't answering. Try again.");
+  } finally {
+    $("start-button").disabled = false;
+  }
 };
 
 // Getting around
@@ -325,6 +514,13 @@ async function route() {
   $("app").hidden = false;
   const id = location.hash.match(/^#\/s\/([^/]+)$/)?.[1];
   if ((id ?? null) !== board.id || !id) board.open(id ? decodeURIComponent(id) : null);
+  const starting = location.hash === "#/new";
+  $("start").hidden = !starting;
+  if (starting) {
+    $("app").classList.add("open");
+    $("pick").hidden = true;
+    openStart();
+  }
   refreshList();
 }
 

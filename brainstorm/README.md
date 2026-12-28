@@ -44,7 +44,13 @@ brainstorm kill ID           # end a running session, or remove one that isn't r
 brainstorm web               # --no-open only shows the links
 ```
 
-This opens the board in your browser, and shows a link and a QR code for your phone or another computer on your Tailscale network. For now the web board only shows the sessions and follows them live; to take part, use the terminal.
+This opens the board in your browser, and shows a link and a QR code for your phone or another computer on your Tailscale network. It can do what the terminal board does: start, follow, resume and finish a brainstorm, and take part in it. Both can be open on the same session.
+
+- Enter sends and Shift+Enter starts a new line; on a phone Enter starts a new line and the button sends. The terminal board's commands, like `/summarize share`, work in the message box too.
+- A session started here opens its models in a Herdr space of its own. If a model needs you, for instance to trust a folder, the page says so, but you answer in its Herdr tab.
+
+
+Signing in:
 
 - Each link signs in one browser and works once, within 5 minutes. The browser stays signed in for 90 days. To sign out every browser, delete `~/.local/share/brainstorm/token` and restart the server.
 - `listen` in the config says where the server can be reached: by default from this computer and over Tailscale. Other addresses are refused. Whoever is signed in can start models that read your folders, so everyone else on your Tailscale network still needs a link.

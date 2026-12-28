@@ -87,6 +87,18 @@ const inView = (id) => `(() => { const box = document.getElementById("${id}").ge
   return box.height > 0 && box.top >= 0 && box.bottom <= innerHeight + 1; })()`;
 const atEnd = `(() => { const log = document.getElementById("log");
   return log.scrollHeight > log.clientHeight && log.scrollHeight - log.scrollTop - log.clientHeight < 2; })()`;
+async function tapInto(id) {
+  const [x, y] = await page(`(() => { const box = document.getElementById("${id}").getBoundingClientRect();
+    return [box.x + box.width / 2, box.y + box.height / 2]; })()`);
+  for (const type of ["mousePressed", "mouseReleased"]) {
+    await send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+  }
+}
+async function key(name, modifiers = 0) {
+  const press = { key: name, code: name, windowsVirtualKeyCode: 13, modifiers, text: "\r" };
+  await send("Input.dispatchKeyEvent", { type: "keyDown", ...press });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", ...press });
+}
 const goTo = (hash) => page(`location.hash = "${hash}"`);
 
 try {
@@ -135,7 +147,89 @@ try {
   await check("and then the list alone", `!${visible("board")} && ${visible("sessions")}`);
   await shot("phone-list");
 
+  // Taking part, first from the phone.
+  await goTo(`#/s/${given.running}`);
+  await check("a phone shows the message box", `${inView("message")} && ${inView("send")} && ${inView("done")}`);
+  await check("only what works is offered", `!${visible("stop")} && !${visible("resume")} && ${visible("next")}`);
+  await tapInto("message");
+  await send("Input.insertText", { text: "What about 快取 <b>invalidation</b>?" });
+  await size(390, 420, true); // the keyboard opens
+  await check("the box and the newest message stay in view", `${inView("message")} && ${atEnd}`);
+  await shot("phone-typing");
+  await tapInto("send");
+  await check("the message arrives as typed",
+    `[...document.querySelectorAll(".human .text")].at(-1).textContent === "What about 快取 <b>invalidation</b>?"`);
+  await check("and the box is empty again", `document.getElementById("message").value === ""`);
+  await size(390, 780, true);
+  await check("the discussion goes on", `${text("phase")}.includes("Round 4")`);
+  await check("it can be stopped", visible("stop"));
+  await tapInto("stop");
+  await check("and it stops", `${text("phase")}.includes("waiting for you") && ${text("hint")}.startsWith("Stopped")`);
+
+  // With a keyboard.
+  await send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  await size(1200, 800);
+  await tapInto("message");
+  await send("Input.insertText", { text: "one" });
+  await key("Enter", 8);
+  await send("Input.insertText", { text: "two" });
+  await check("Shift+Enter is a new line", `document.getElementById("message").value === "one\\ntwo"`);
+  await page(`document.getElementById("message").dispatchEvent(new KeyboardEvent("keydown",
+    { key: "Enter", isComposing: true, bubbles: true, cancelable: true }))`);
+  await check("Enter while composing doesn't send", `document.getElementById("message").value === "one\\ntwo"`);
+  await key("Enter");
+  await check("Enter sends", `[...document.querySelectorAll(".human .text")].at(-1).textContent === "one\\ntwo"`);
+  await check("the box empties", `document.getElementById("message").value === ""`);
+  await send("Input.insertText", { text: "/stopp" });
+  await key("Enter");
+  await check("a mistyped command isn't sent", `${text("trouble")}.includes("no command /stopp")
+    && document.getElementById("message").value === "/stopp"`);
+  await page(`document.getElementById("message").value = ""`);
+  await send("Input.insertText", { text: "/stop" });
+  await key("Enter");
+  await check("commands work", `${text("hint")}.startsWith("Stopped") && ${text("trouble")} === ""`);
+  await send("Input.insertText", { text: "a draft" });
+  await tapInto("summarize");
+  await check("a summary only for me", `${text("entries")}.includes("only you saw this")`);
+  await goTo("#/new");
+  await check("the form offers the seats and the last folder", `document.querySelectorAll("#new-seats input:checked").length === 4
+    && document.getElementById("new-folder").value.length > 1`);
+  await shot("new");
+  await goTo(`#/s/${given.running}`);
+  await check("a draft survives a look elsewhere", `document.getElementById("message").value === "a draft"`);
+
+  // Starting, finishing, resuming.
+  await goTo("#/new");
+  await check("the form is back", `${visible("start")} && document.querySelectorAll("#new-seats input").length === 4`);
+  await tapInto("start-button");
+  await check("a topic is needed", `${text("start-trouble")}.includes("topic")`);
+  await tapInto("new-topic");
+  await send("Input.insertText", { text: "Started on the web" });
+  await page(`(() => { const folder = document.getElementById("new-folder"); window.good = folder.value;
+    folder.value = "/no/such/folder"; document.querySelector("#new-seats input[value=opencode]").click(); })()`);
+  await tapInto("start-button");
+  await check("a wrong folder is explained", `${text("start-trouble")}.includes("no folder")`);
+  await page(`document.getElementById("new-folder").value = window.good`);
+  await tapInto("start-button");
+  await check("a session starts", `${text("topic")} === "Started on the web" && !${visible("start")}
+    && ${text("seats")}.includes("agy") && !${text("seats")}.includes("opencode")`);
+  await check("it is discussed", `${text("entries")}.includes("what codex thinks in round 1")`);
+  await tapInto("done");
+  await check("finishing asks first", `document.getElementById("finish").open`);
+  await shot("finish");
+  await tapInto("finish-summary");
+  await check("it finishes with a summary and a file", `${text("entries")}.includes("final summary")
+    && ${text("hint")}.startsWith("Finished. Saved to /") && !${visible("composer")} && !${visible("resume")}`);
+  await check("the list says so at once", `document.querySelector("#session-list [aria-current]").innerText.includes("finished")`, 1500);
+  await shot("finished");
+  await goTo(`#/s/${given.hostile}`);
+  await check("a stopped session can be resumed", `${visible("resume")} && !${visible("composer")}`);
+  await tapInto("resume");
+  await check("and takes messages again", `${visible("composer")} && ${text("phase")}.includes("waiting for you")`);
+  await size(390, 780, true);
+
   requested.length = 0;
+  await goTo("#/");
   await goTo(`#/s/${given.hostile}`);
   await check("hostile text is shown", `${text("entries")}.includes("the end of it")`);
   await sleep(300);
@@ -152,7 +246,7 @@ try {
 
   await size(1200, 800);
   await goTo(`#/s/${given.running}`);
-  await check("back to the discussion", `${text("hint")}.includes("Everyone who voted agrees")`);
+  await check("back to the discussion", `${text("topic")}.includes("cache") && ${visible("composer")}`);
   process.kill(given.server, "SIGTERM");
   await check("it says when the server is gone", `${text("hint")}.includes("isn't answering")`);
   results["no errors on the page"] = !problems.length || problems.join("\n");
