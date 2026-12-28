@@ -271,28 +271,11 @@ class BoardTest(unittest.IsolatedAsyncioTestCase):
 
 
 class InATerminal(unittest.TestCase):
-    def test_fills_the_terminal_after_a_resize(self):
-        """hc says it reports sizes in band (mode 2048), but only sends the signal."""
-        master, slave = pty.openpty()
-        self.addCleanup(os.close, master)
-
-        def resize(rows, cols):
-            fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
-
-        def drawn(width, seconds=10):
-            """Wait until the message box is this wide."""
-            output, end = b"", time.monotonic() + seconds
-            while time.monotonic() < end:
-                if select.select([master], [], [], 0.1)[0]:
-                    new = os.read(master, 65536)
-                    output += new
-                    if b"\x1b[?2048$p" in new:
-                        os.write(master, b"\x1b[?2048;2$y")
-                if width - 2 in map(len, re.findall("▔+", output.decode(errors="ignore"))):
-                    return True
-            return False
-
-        resize(24, 80)
+    def setUp(self):
+        self.master, slave = pty.openpty()
+        self.addCleanup(os.close, self.master)
+        self.output = b""
+        self.resize(24, 80)
         # As the command does it: the board is what imports Textual.
         code = ("import fcntl, sys, termios; fcntl.ioctl(0, termios.TIOCSCTTY, 0); "
                 "sys.path.insert(0, '..'); import brainstorm.board; import test_board as t; "
@@ -304,11 +287,41 @@ class InATerminal(unittest.TestCase):
         os.close(slave)
         self.addCleanup(child.wait)
         self.addCleanup(child.kill)
-        self.assertTrue(drawn(80))
-        drawn(0, seconds=0.5)  # time to take in the terminal's answer
+        self.assertTrue(self.drawn(80))
+        self.drawn(0, seconds=0.5)  # time to take in the terminal's answer
+
+    def resize(self, rows, cols):
+        fcntl.ioctl(self.master, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+
+    def drawn(self, width, seconds=10):
+        """Wait until the message box is this wide."""
+        output, end = b"", time.monotonic() + seconds
+        while time.monotonic() < end:
+            if select.select([self.master], [], [], 0.1)[0]:
+                new = os.read(self.master, 65536)
+                output += new
+                self.output += new
+                if b"\x1b[?2048$p" in new:
+                    os.write(self.master, b"\x1b[?2048;2$y")
+            if width - 2 in map(len, re.findall("▔+", output.decode(errors="ignore"))):
+                return True
+        return False
+
+    def test_fills_the_terminal_after_a_resize(self):
+        """hc says it reports sizes in band (mode 2048), but only sends the signal."""
         for rows, cols in ((40, 120), (30, 100)):
-            resize(rows, cols)
-            self.assertTrue(drawn(cols), f"still not {cols} wide")
+            self.resize(rows, cols)
+            self.assertTrue(self.drawn(cols), f"still not {cols} wide")
+
+    def test_leaves_one_mouse_format_on(self):
+        """hc turns the modes on again in its own order when a client attaches, and the
+        last format wins. Textual only reads 1006."""
+        on, last = set(), None
+        for mode, change in re.findall(rb"\x1b\[\?(1005|1006|1015|1016)([hl])", self.output):
+            (on.add if change == b"h" else on.discard)(mode)
+            last = mode + change
+        self.assertEqual(on, {b"1006"})
+        self.assertEqual(last, b"1006h")  # turning another one off resets the format
 
 
 class Starting(unittest.TestCase):

@@ -24,6 +24,7 @@ try:
     from textual.app import App
     from textual.binding import Binding
     from textual.containers import VerticalScroll
+    from textual.drivers.linux_driver import LinuxDriver
     from textual.message import Message
     from textual.widgets import Markdown, Static, TextArea
 except ImportError as e:
@@ -77,6 +78,18 @@ class Prompt(TextArea):
             await super()._on_key(event)
 
 
+class Driver(LinuxDriver):
+    """Leaves out a mouse format that Textual turns on but can't read (1015).
+
+    The last format turned on wins. Textual ends with the one it reads (1006), but hc
+    turns them on again in its own order when a client attaches, such as after Herdr
+    reconnects. From then on the wheel and clicks did nothing.
+    """
+
+    def write(self, data):
+        super().write(data.replace("\x1b[?1015h", ""))
+
+
 class Board(App):
     CSS = """
     #title { height: 1; padding: 0 1; background: $panel; }
@@ -98,7 +111,7 @@ class Board(App):
     ENABLE_COMMAND_PALETTE = False
 
     def __init__(self, client, session):
-        super().__init__()
+        super().__init__(driver_class=Driver)
         self.client = client
         self.session = session  # the latest snapshot
         self.last = 0
