@@ -65,7 +65,7 @@ The board starts one in a hidden terminal (`hc attach brainstorm-server`) if non
 It prints its addresses; `/docs` there describes the API. Requests need the token from `~/.local/share/brainstorm/token`:
 
 ```sh
-api=http://127.0.0.1:7788/api/v1
+api=http://127.0.0.1:8020/api/v1
 auth="Authorization: Bearer $(cat ~/.local/share/brainstorm/token)"
 curl -H "$auth" --json '{"folder": "'$PWD'", "topic": "How should we cache X?"}' $api/sessions
 curl -H "$auth" -N $api/sessions/ID/events          # follow it live

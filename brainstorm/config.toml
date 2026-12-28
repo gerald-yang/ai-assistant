@@ -11,7 +11,7 @@ output_dir   = "~/brainstorms"
 
 [api]
 # This computer, and your devices on Tailscale. Browsers sign in with `brainstorm web`.
-listen = ["127.0.0.1:7788", "tailscale:7788"]
+listen = ["127.0.0.1:8020", "tailscale:8020"]
 
 # Moderates and writes summaries. Doesn't vote: Claude's opinion is its seat's.
 [chair]

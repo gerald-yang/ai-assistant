@@ -93,8 +93,8 @@ def _address(text):
     if host != "tailscale":
         ip = ipaddress.ip_address(host)
         if not ip.is_loopback and not any(ip in network for network in TAILNET):
-            raise ValueError(f"api.listen can't be {text}: only this computer (127.0.0.1:7788) "
-                             "and Tailscale (tailscale:7788) are allowed")
+            raise ValueError(f"api.listen can't be {text}: only this computer (127.0.0.1:8020) "
+                             "and Tailscale (tailscale:8020) are allowed")
     return host, int(port)
 
 

@@ -598,7 +598,7 @@ class Settings(Case):
         c = self.load('max_rounds = 2\n[[seat]]\nname = "x"\nargv = ["x"]')
         self.assertEqual((c.max_rounds, c.seats[0].effort), (2, "high"))
         self.assertEqual([s.name for s in c.pick(["x", "x"])], ["x"])
-        for bad in ('[api]\nlisten = "0.0.0.0:7788"', "max_rounds = 0", "turn_timeout = true", 'output_dir = "notes"',
+        for bad in ('[api]\nlisten = "0.0.0.0:8020"', "max_rounds = 0", "turn_timeout = true", 'output_dir = "notes"',
                     '[[seat]]\nname = "chair"\nargv = ["x"]', '[[seat]]\nname = "x"', "x = "):
             with self.assertRaises(BoardError, msg=bad):
                 self.load(bad)
