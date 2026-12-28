@@ -135,6 +135,14 @@ class BoardTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.app.query_one(board.Prompt).text, text)
         self.assertEqual(self.client.calls, [])
 
+    async def test_exit(self):
+        await self.type("/quit")  # its old name
+        self.assertTrue(self.app.is_running)
+        self.app.query_one(board.Prompt).clear()
+        await self.type("/exit")
+        await self.until(lambda: not self.app.is_running)
+        self.assertEqual(self.client.calls, [])
+
     async def test_a_refused_message_comes_back(self):
         self.client.refuse = "session s1 isn't running"
         await self.type("a long thought")

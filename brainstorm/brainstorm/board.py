@@ -31,7 +31,7 @@ COMMANDS = {
     "/done": "finish: the chair's summary and the whole chat go into a file; "
              "/done nosummary skips the summary",
     "/help": "this list",
-    "/quit": "close the board; the discussion carries on",
+    "/exit": "close the board; the discussion carries on",
 }
 OPTIONS = {"/summarize": "share", "/done": "nosummary"}
 WAITING = {
@@ -214,9 +214,9 @@ class Board(App):
         if not self.connected:
             hint = Text("The server isn't answering. Trying again…", "bold red")
         elif s["state"] == "finished":
-            hint = Text(f"Finished. Saved to {s.get('file')}\n/quit closes the board.", "bold")
+            hint = Text(f"Finished. Saved to {s.get('file')}\n/exit closes the board.", "bold")
         elif not s["running"]:
-            hint = Text("This session isn't running any more. To go on with it, /quit and run:\n"
+            hint = Text("This session isn't running any more. To go on with it, /exit and run:\n"
                         f"brainstorm --session {s['id']}")
         elif blocked:
             hint = Text(f"{', '.join(blocked)} needs you: Ctrl+G opens the tab", "bold yellow")
@@ -281,7 +281,7 @@ class Board(App):
                       "Shift+Enter or Ctrl+J starts a new line."]
             self.log_view.mount(Static(Text("\n".join(lines)), classes="who aside"))
             self.log_view.anchor()
-        elif word == "/quit":
+        elif word == "/exit":
             self.exit()
         elif word == "/summarize":
             self.send("/summarize", {"share": bool(rest)})

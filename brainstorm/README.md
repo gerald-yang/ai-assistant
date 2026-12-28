@@ -18,7 +18,7 @@ The models open in tabs beside it. Type a topic, and they discuss it until they 
 | `/summarize` | A summary for you. `/summarize share` sends it to the models too |
 | `/done` | Finish. The chair writes a summary, and it goes into a file above the whole discussion. `/done nosummary` skips the summary |
 | Ctrl+G | Open the tab of a model that needs you |
-| `/quit`, or Ctrl+Q | Close the board. The discussion carries on |
+| `/exit`, or Ctrl+Q | Close the board. The discussion carries on |
 
 `brainstorm --seats codex,agy` picks seats.
 

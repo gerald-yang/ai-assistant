@@ -145,7 +145,7 @@ class Run:
     def finish(self, summary=True):
         """End the brainstorm: a last summary from the chair, then the file."""
         if not self.log.entries:
-            raise BoardError("there is nothing to finish yet; /quit closes the board")
+            raise BoardError("there is nothing to finish yet; /exit closes the board")
         if self.state == "finished" or self.state == "finishing" and summary:
             return
         for name in [*self.seats, self.chair]:
