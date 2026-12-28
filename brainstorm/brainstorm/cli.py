@@ -142,24 +142,57 @@ def cmd_list(args):
     stopped = sum(not s["running"] and s["state"] != "finished" for s in sessions)
     if stopped and not args.all:
         print(f"\n{stopped} stopped or killed; `brainstorm list --all` shows them, "
-              "and `brainstorm --session ID` resumes one.")
+              "`brainstorm --session ID` resumes one, and `brainstorm kill ID` removes it.")
 
 
 def cmd_kill(args):
+    for session in [Session.open(i) for i in dict.fromkeys(args.ids)]:  # all of them exist
+        kill(session, args.yes)
+
+
+def kill(session, sure):
+    """End a running session, or remove one that isn't running."""
     from .client import Client, Unreachable
-    session = Session.open(args.id)
+    path = f"/sessions/{session.id}"
     try:
-        Client().call("POST", f"/sessions/{session.id}/kill")
+        client = Client()
+        if client.session(session.id)["running"]:
+            client.call("POST", f"{path}/kill")
+            print(f"Killed {session.id}. The chat is kept: `brainstorm --session {session.id}` "
+                  "resumes it, and killing it again removes it.")
+            return
+        saved = confirm_removal(session, sure)
+        client.call("DELETE", path)
     except Unreachable:
-        # No server, but the models' tabs can still be open. The log's lock
-        # tells a server that is gone from one that is only slow.
-        from .herdr import kill_terminals
+        # The log's lock tells a server that is gone from one that is only slow.
         with LogWriter(session):
-            if session.finished:
-                raise BoardError(f"session {session.id} is finished already") from None
-            kill_terminals(session.id)
-            session.update(state="killed")
-    print(f"Killed {session.id}. The chat is kept; to go on with it: brainstorm --session {session.id}")
+            from .herdr import kill_terminals
+            saved = confirm_removal(session, sure)
+            kill_terminals(session.id)  # the models' tabs can still be open
+            session.delete()
+    print(f"Removed {session.id}." + (f" Its file stays: {saved}" if saved else ""))
+
+
+def confirm_removal(session, sure):
+    """Ask before the only copy of a chat is lost. Returns the saved file, if there is one."""
+    from .export import clean
+    saved = session.info.get("file")
+    if saved and Path(saved).is_file():
+        return saved
+    if sure or not session.entries():
+        return None
+    topic = fit(" ".join(clean(session.info["topic"]).split()), 60)
+    if not sys.stdin.isatty():
+        raise BoardError(f"{session.id} ({topic}) has a chat that isn't saved in a file; "
+                         "add --yes to remove it for good")
+    print(f"{session.id}: {topic}")
+    try:
+        answer = input("This chat isn't saved in a file. Remove it for good? [y/N] ")
+    except EOFError:
+        answer = ""
+    if answer.strip().lower() not in ("y", "yes"):
+        raise BoardError("not removed")
+    return None
 
 
 def cmd_web(args):
@@ -233,9 +266,11 @@ def build_parser():
     listing.add_argument("--all", action="store_true", help="stopped, killed and finished ones too")
     listing.set_defaults(run=cmd_list)
 
-    kill = commands.add_parser("kill", help="end a session: its models stop and their tabs close")
-    kill.add_argument("id", metavar="ID", help="as `brainstorm list` shows it")
-    kill.set_defaults(run=cmd_kill)
+    ending = commands.add_parser("kill", help="end a running session, or remove one that isn't running")
+    ending.add_argument("ids", nargs="+", metavar="ID", help="as `brainstorm list --all` shows it")
+    ending.add_argument("-y", "--yes", action="store_true",
+                        help="don't ask before removing a chat that isn't saved in a file")
+    ending.set_defaults(run=cmd_kill)
 
     web = commands.add_parser("web", help="open the web board, here or on your phone")
     web.add_argument("--no-open", action="store_true", help="only show the links")

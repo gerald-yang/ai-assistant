@@ -18,6 +18,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import stat
 import time
 from datetime import datetime, timezone
@@ -120,6 +121,11 @@ class Session:
     def update(self, **changes):
         self.info.update(changes)
         write_atomic(self.path / "session.json", json.dumps(self.info, indent=2) + "\n")
+
+    def delete(self):
+        """Remove the session with its chat. A saved final file is elsewhere and stays."""
+        (self.path / "session.json").unlink()  # from here on it doesn't count as one
+        shutil.rmtree(self.path)
 
     def seat(self, name):
         names = [*self.info["seats"], self.info["chair"]]

@@ -77,7 +77,7 @@ class Client:
     def call(self, method, path, body=None):
         connection, response = self._open(method, path, body)
         try:
-            return json.loads(response.read())
+            return None if response.status == 204 else json.loads(response.read())
         except (OSError, http.client.HTTPException, ValueError) as e:
             raise Unreachable("the server's answer was cut short") from e
         finally:

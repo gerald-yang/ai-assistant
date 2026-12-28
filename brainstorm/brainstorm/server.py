@@ -182,6 +182,14 @@ class Board:
         session.update(state="killed")
         return session
 
+    async def delete(self, session_id):
+        session = Session.open(session_id)
+        if session_id not in self.live:
+            await asyncio.to_thread(self.driver.end_stopped, session_id)
+        if session_id in self.live:  # maybe only since a moment ago
+            raise BoardError(f"session {session_id} is running; kill it first")
+        session.delete()
+
     def get(self, session_id):
         if live := self.live.get(session_id):
             return live
@@ -348,6 +356,11 @@ def create_app(board, token, urls):
     @api.post("/sessions/{session_id}/kill")
     async def kill(session_id: str):
         return stored(await board.kill(session_id))
+
+    @api.delete("/sessions/{session_id}", status_code=204)
+    async def delete(session_id: str):
+        """Remove a session that isn't running, and its chat, for good."""
+        await board.delete(session_id)
 
     @api.post("/sessions/{session_id}/resume")
     async def resume(session_id: str, where: Resume | None = None):

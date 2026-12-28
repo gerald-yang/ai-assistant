@@ -43,6 +43,8 @@ def app(*args):
 
 def kill_terminals(session_id):
     """End every model of a session, whichever server started it. Their tabs close."""
+    if not shutil.which("hc"):
+        return
     found = json.loads(hc("ls", "--json", "--label", f"{LABEL}={session_id}"))["terminals"]
     for terminal in found:
         try:

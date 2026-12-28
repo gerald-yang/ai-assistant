@@ -190,12 +190,15 @@ class Server(unittest.TestCase):
         path = f"/sessions/{ids[0]}"
         self.assertEqual(self.status_of("POST", path + "/messages", {"text": "x"}), 409)
         self.assertEqual(self.call("GET", path + "/messages")[0]["text"], "Cache X?")
-        # A killed session can be resumed, and one whose server stopped can be killed.
+        self.assertIn("add --yes", self.cli("kill", ids[0]))
+        # A killed session can be resumed, and one that isn't running can be removed.
         self.assertTrue(self.call("POST", path + "/resume")["running"])
+        self.assertEqual(self.status_of("DELETE", path), 409)
         self.stop()
         self.start()
-        self.assertIn(f"Killed {ids[1]}", self.cli("kill", ids[1]))
-        self.assertRegex(self.cli("list", "--all"), rf"{ids[1]} +killed")
+        self.assertIn(f"Removed {ids[1]}", self.cli("kill", "--yes", ids[1]))
+        self.assertNotIn(ids[1], self.cli("list", "--all"))
+        self.assertEqual(self.status_of("GET", f"/sessions/{ids[1]}"), 404)
         self.assertIn("no session", self.cli("kill", "nope"))
 
     def test_finish(self):

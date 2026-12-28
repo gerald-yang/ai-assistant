@@ -30,10 +30,13 @@ The models open in tabs beside it. Type a topic, and they discuss it until they 
 
 ```sh
 brainstorm list              # the running sessions; --all for the others too
-brainstorm kill ID           # stop a session's models and close their tabs
+brainstorm kill ID           # end a running session, or remove one that isn't running
 ```
 
-`kill` writes no summary and no file, unlike `/done`. The chat is kept, and `brainstorm --session ID` still resumes it, with models that start again and read it first. It also closes tabs that a stopped server left open. The models can't run these commands.
+- **A running session:** its models stop and their tabs close. No summary or file is written, unlike with `/done`. The chat is kept, and `brainstorm --session ID` still resumes it, with models that start again and read it first.
+- **A stopped, killed or finished one:** it is removed for good, with its chat and any tabs still open. A file that `/done` saved stays. If the chat isn't in a saved file, `kill` asks first; `--yes` skips that.
+
+`kill` takes several IDs. The models can't run these commands.
 
 ## On the web
 
@@ -87,7 +90,7 @@ curl -H "$auth" $api/sessions/ID/export             # the final file's text, at 
 - **next** stops waiting: it ends the current round, or starts another one.
 - **summarize** asks the chair for a summary only you see. `{"share": true}` sends it to the models too.
 - **finish** has the chair write the final summary, saves the file and ends the models. `{"summary": false}` saves it without asking the chair.
-- **kill** ends the models without a summary or a file.
+- **kill** ends the models without a summary or a file. `DELETE $api/sessions/ID` removes a session that isn't running.
 - **resume** takes up a session that was killed or whose server stopped.
 
 A session pauses and waits for you with one of these reasons: `topic`, `concluded`, `question`, `round_limit`, `stopped`, `resumed` or `error`.

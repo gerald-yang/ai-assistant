@@ -1,5 +1,7 @@
 """Run: python3 -m unittest discover -s brainstorm/tests"""
 
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -57,9 +59,36 @@ class Managing(Case):
         self.assertRegex(out, rf"{self.session.id} +stopped .* Cache \[2J X\?\n")
         with self.writer():
             self.assertIn("already being run", self.run_cli("kill", self.session.id).stderr)
-        self.assertIn("no session 'nope'", self.run_cli("kill", "nope").stderr)
-        self.session.update(state="finished")
-        self.assertIn("finished already", self.run_cli("kill", self.session.id).stderr)
+        # One wrong name, and nothing is removed.
+        self.assertIn("no session 'nope'", self.run_cli("kill", "-y", self.session.id, "nope").stderr)
+        self.assertIn(f"Removed {self.session.id}.", self.run_cli("kill", self.session.id).stdout)
+        self.assertFalse(self.session.path.exists())
+
+    def test_asks_before_a_chat_is_lost(self):
+        log = self.writer()
+        log.append("human", "How should we cache X?")
+        log.close()
+        self.assertIn("add --yes", self.run_cli("kill", self.session.id).stderr)
+        for answer, removed in (("", False), ("n", False), ("y", True)):
+            out = io.StringIO()
+            with mock.patch.object(sys.stdin, "isatty", return_value=True, create=True), \
+                    mock.patch("builtins.input", return_value=answer), \
+                    contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                self.assertEqual(cli.main(["kill", self.session.id]), 0 if removed else 1)
+            self.assertIn("Cache design", out.getvalue())
+            self.assertEqual(self.session.path.exists(), not removed)
+
+    def test_a_saved_file_stays(self):
+        log = self.writer()
+        log.append("human", "How should we cache X?")
+        log.close()
+        file = self.tmp / "x.md"
+        self.session.update(state="finished", file=str(file))
+        self.assertIn("add --yes", self.run_cli("kill", self.session.id).stderr)  # the file is gone
+        file.write_text("the final file")
+        self.assertIn(f"Its file stays: {file}", self.run_cli("kill", self.session.id).stdout)
+        self.assertFalse(self.session.path.exists())
+        self.assertEqual(file.read_text(), "the final file")
 
     def test_not_for_seats(self):
         with mock.patch.dict(os.environ, {"BRAINSTORM_SEAT": "claude"}):
