@@ -117,10 +117,6 @@ class Server(unittest.TestCase):
         self.assertEqual(self.call("POST", path + "/next")["round"], 2)
         self.assertEqual(self.call("GET", path)["topic"], "hi")
 
-    def test_front_page(self):
-        with urllib.request.urlopen(self.url + "/", timeout=5) as response:
-            self.assertIn(b"brainstorm is running", response.read())
-
     def test_client(self):
         with mock.patch.dict(os.environ, {"BRAINSTORM_HOME": str(self.home)}):
             c = Client()

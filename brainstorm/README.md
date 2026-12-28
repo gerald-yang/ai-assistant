@@ -26,6 +26,18 @@ The models open in tabs beside it. Type a topic, and they discuss it until they 
 
 `/done` writes to `output_dir` in the config, `~/brainstorms` unless you change it, and closes the models' tabs. The discussion in the file is copied from the log, not written by a model.
 
+## On the web
+
+```sh
+brainstorm web               # --no-open only shows the links
+```
+
+This opens the board in your browser, and shows a link and a QR code for your phone or another computer on your Tailscale network. For now the web board only shows the sessions and follows them live; to take part, use the terminal.
+
+- Each link signs in one browser and works once, within 5 minutes. The browser stays signed in for 90 days. To sign out every browser, delete `~/.local/share/brainstorm/token` and restart the server.
+- `listen` in the config says where the server can be reached: by default from this computer and over Tailscale. Other addresses are refused. Whoever is signed in can start models that read your folders, so everyone else on your Tailscale network still needs a link.
+- Tailscale has to be on when the server starts.
+
 ## Seat commands
 
 ```sh
@@ -50,7 +62,7 @@ brainstorm server --fake     # scripted seats, no model calls
 
 The board starts one in a hidden terminal (`hc attach brainstorm-server`) if none is running. It runs until you stop it (`hc kill brainstorm-server`), and has to be restarted after an update or a change to the config.
 
-It prints its address; `/docs` there describes the API. Requests need the token from `~/.local/share/brainstorm/token`:
+It prints its addresses; `/docs` there describes the API. Requests need the token from `~/.local/share/brainstorm/token`:
 
 ```sh
 api=http://127.0.0.1:7788/api/v1
@@ -100,3 +112,5 @@ A session is a folder in `~/.local/share/brainstorm/sessions` (`BRAINSTORM_HOME`
 ```sh
 ~/.local/share/brainstorm/venv/bin/python -m unittest discover -s brainstorm/tests
 ```
+
+The web board is tested in a headless Chrome, if Chrome and Node are installed.

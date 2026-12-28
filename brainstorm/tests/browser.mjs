@@ -1,0 +1,170 @@
+// Drives the web board in a headless Chrome of its own. Run by test_web.py:
+//   node browser.mjs CHROME '{"link": …, "used": …, "running": ID, "hostile": ID, "server": PID, "shots": DIR}'
+// Prints {"check name": true or what was wrong}.
+
+import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const [chrome, json] = process.argv.slice(2);
+const given = JSON.parse(json);
+const profile = mkdtempSync(join(tmpdir(), "brainstorm-chrome-"));
+const browser = spawn(chrome, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`,
+  "--no-first-run", "--disable-background-networking", "--disable-sync", "about:blank"],
+  { stdio: ["ignore", "ignore", "pipe"] });
+const results = {};
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+
+const address = await new Promise((done, failed) => {
+  let output = "";
+  browser.stderr.on("data", (data) => {
+    output += data;
+    const found = output.match(/ws:\/\/\S+/);
+    if (found) done(found[0]);
+  });
+  browser.on("exit", () => failed(new Error(`Chrome didn't start: ${output}`)));
+});
+const socket = new WebSocket(address);
+await new Promise((done) => { socket.onopen = done; });
+const waiting = new Map();
+const problems = [];
+const requested = [];
+let count = 0;
+socket.onmessage = ({ data }) => {
+  const message = JSON.parse(data);
+  if (message.id) {
+    waiting.get(message.id)(message);
+  } else if (message.method === "Runtime.exceptionThrown") {
+    problems.push(message.params.exceptionDetails.exception?.description ?? "exception");
+  } else if (message.method === "Page.javascriptDialogOpening") {
+    problems.push("a dialog opened");
+  } else if (message.method === "Network.requestWillBeSent") {
+    requested.push(message.params.request.url);
+  }
+};
+let session;
+function send(method, params = {}, to = session) {
+  const id = ++count;
+  socket.send(JSON.stringify({ id, method, params, sessionId: to }));
+  return new Promise((done, failed) => waiting.set(id, (m) =>
+    (m.error ? failed(new Error(`${method}: ${m.error.message}`)) : done(m.result))));
+}
+
+async function page(expression) {
+  const { result, exceptionDetails } = await send("Runtime.evaluate",
+    { expression, returnByValue: true, awaitPromise: true });
+  if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? expression);
+  return result.value;
+}
+
+async function check(name, expression, wait = 8000) {
+  const end = Date.now() + wait;
+  let value;
+  do {
+    value = await page(expression).catch((error) => String(error));
+    if (value === true) break;
+    await sleep(50);
+  } while (Date.now() < end);
+  results[name] = value === true || `got ${JSON.stringify(value)}; the page says: ${
+    (await page("document.body.innerText").catch(() => "")).slice(0, 600)}`;
+}
+
+async function shot(name) {
+  if (!given.shots) return;
+  const { data } = await send("Page.captureScreenshot", { format: "png" });
+  writeFileSync(join(given.shots, `${name}.png`), Buffer.from(data, "base64"));
+}
+
+const size = (width, height, mobile = false) =>
+  send("Emulation.setDeviceMetricsOverride", { width, height, mobile, deviceScaleFactor: mobile ? 2 : 1 });
+const scheme = (value) =>
+  send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value }] });
+const visible = (id) => `document.getElementById("${id}").checkVisibility()`;
+const text = (id) => `document.getElementById("${id}").innerText`;
+// On the screen, not just on the page.
+const inView = (id) => `(() => { const box = document.getElementById("${id}").getBoundingClientRect();
+  return box.height > 0 && box.top >= 0 && box.bottom <= innerHeight + 1; })()`;
+const atEnd = `(() => { const log = document.getElementById("log");
+  return log.scrollHeight > log.clientHeight && log.scrollHeight - log.scrollTop - log.clientHeight < 2; })()`;
+const goTo = (hash) => page(`location.hash = "${hash}"`);
+
+try {
+  const { targetId } = await send("Target.createTarget", { url: "about:blank" }, undefined);
+  ({ sessionId: session } = await send("Target.attachToTarget", { targetId, flatten: true }, undefined));
+  await Promise.all(["Page", "Runtime", "Network"].map((domain) => send(`${domain}.enable`)));
+  await size(1200, 800);
+  const home = given.link.split("#")[0];
+
+  await send("Page.navigate", { url: home });
+  await check("a stranger only sees how to sign in", `${visible("signin")} && !${visible("app")}`);
+  await shot("signin");
+  await send("Page.navigate", { url: given.used });
+  await check("a used link says so", `${text("signin-why")}.includes("used already")`);
+  await send("Page.navigate", { url: "about:blank" });
+  await send("Page.navigate", { url: given.link });
+  await check("a link signs in", `${visible("sessions")} && !${visible("signin")}`);
+  await check("the code is gone from the address", `!location.href.includes("login")`);
+  await check("scripts can't read the cookie", `document.cookie === ""`);
+  await send("Page.reload");
+  await check("still signed in after a reload", visible("sessions"));
+  await check("the sessions are listed", `document.querySelectorAll("#session-list a").length === 2`);
+
+  await goTo(`#/s/${given.running}`);
+  await check("a discussion runs to its conclusion",
+    `${text("phase")}.includes("waiting for you") && ${text("hint")}.includes("Everyone who voted agrees")`, 20000);
+  await check("entries are in order, each once", `(() => {
+    const seen = [...document.querySelectorAll(".nr")].map((n) => +n.textContent.split("#")[1]);
+    return seen.length > 5 && seen.every((n, i) => !i || n > seen[i - 1]); })()`);
+  await check("the end of the discussion is in view", `${inView("top")} && ${inView("bottom")} && ${atEnd}`);
+  await check("the proposal and the votes show",
+    `/proposes P1/.test(${text("entries")}) && document.querySelectorAll(".tag.yes").length > 0`);
+  await check("the seats show their effort", `/codex\\s*high/.test(${text("seats")})`);
+  await check("the list says it's waiting", `${text("session-list")}.includes("waiting for you")`);
+  await shot("board");
+  await scheme("dark");
+  await shot("board-dark");
+  await size(390, 780, true);
+  await shot("phone-dark");
+  await scheme("light");
+  await check("a phone shows the board alone", `${visible("board")} && !${visible("sessions")}`);
+  await check("nothing sticks out on a phone", `document.documentElement.scrollWidth <= 390`);
+  await check("a phone shows the topic and the seats", `${inView("top")} && ${inView("bottom")}`);
+  await shot("phone");
+  await page(`document.getElementById("back").click()`);
+  await check("and then the list alone", `!${visible("board")} && ${visible("sessions")}`);
+  await shot("phone-list");
+
+  requested.length = 0;
+  await goTo(`#/s/${given.hostile}`);
+  await check("hostile text is shown", `${text("entries")}.includes("the end of it")`);
+  await sleep(300);
+  await check("but does nothing", `!window.hacked && !document.querySelector(
+    "#entries :is(script, img, iframe, svg, form, input, style, [style*=position], [onclick], [onerror], [id])")`);
+  await check("its links are harmless", `(() => { const links = [...document.querySelectorAll("#entries a")];
+    return links.length > 1 && links.every((a) => !a.hasAttribute("href") ||
+      /^https?:/.test(a.getAttribute("href")) && a.rel.includes("noopener")); })()`);
+  await check("generics stay readable", `${text("entries")}.includes("Vec<T>")`);
+  await check("wide text stays inside on a phone", `document.documentElement.scrollWidth <= 390`);
+  const elsewhere = requested.filter((url) => !url.startsWith(home));
+  results["it fetches nothing from elsewhere"] = !elsewhere.length || elsewhere.join(" ");
+  await shot("hostile");
+
+  await size(1200, 800);
+  await goTo(`#/s/${given.running}`);
+  await check("back to the discussion", `${text("hint")}.includes("Everyone who voted agrees")`);
+  process.kill(given.server, "SIGTERM");
+  await check("it says when the server is gone", `${text("hint")}.includes("isn't answering")`);
+  results["no errors on the page"] = !problems.length || problems.join("\n");
+} catch (error) {
+  results["the browser"] = String(error.stack);
+} finally {
+  browser.removeAllListeners("exit");
+  const gone = new Promise((done) => browser.once("exit", done));
+  await Promise.race([send("Browser.close", {}, undefined).catch(() => {}), sleep(2000)]);
+  await Promise.race([gone, sleep(3000).then(() => browser.kill("SIGKILL"))]);
+  // Its helpers can still be writing for a moment.
+  rmSync(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+}
+console.log(JSON.stringify(results));
+process.exit();

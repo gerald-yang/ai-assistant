@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import sys
+import webbrowser
 from pathlib import Path
 
 from .store import HUMAN, BoardError, Session, home
@@ -93,6 +94,32 @@ def cmd_server(args):
     serve(fake=args.fake)
 
 
+def cmd_web(args):
+    from .client import Client
+    try:
+        import segno
+    except ImportError as e:
+        from . import venv
+        venv.enter(e)
+    client = Client()
+    client.connect()
+    links = client.call("POST", "/links")
+    minutes = links["expires_in"] // 60
+    local = next((link["url"] for link in links["links"] if link["local"]), None)
+    remote = next((link["url"] for link in links["links"] if not link["local"]), None)
+    if remote:
+        print("On your phone or another computer on Tailscale, open this:\n")
+        print(f"  {remote}\n")
+        if sys.stdout.isatty():
+            segno.make(remote, error="l").terminal(compact=True, border=2)
+    else:
+        print("Only this computer can connect: the server isn't listening on Tailscale.")
+    if local:
+        opened = not args.no_open and webbrowser.open(local)
+        print("Opened in this computer's browser." if opened else f"On this computer:\n\n  {local}\n")
+    print(f"Each link signs in one browser, within {minutes} minutes. Don't share them.")
+
+
 def build_parser():
     parser = argparse.ArgumentParser(prog="brainstorm", description=__doc__)
     parser.set_defaults(run=cmd_board)
@@ -133,6 +160,10 @@ def build_parser():
     ]:
         command = commands.add_parser(name, parents=[seat, text], help=about)
         command.set_defaults(run=cmd_post, kind=kind)
+
+    web = commands.add_parser("web", help="open the web board, here or on your phone")
+    web.add_argument("--no-open", action="store_true", help="only show the links")
+    web.set_defaults(run=cmd_web)
 
     server = commands.add_parser("server", help="run the board's server")
     server.add_argument("--fake", action="store_true",

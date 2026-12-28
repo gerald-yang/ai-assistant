@@ -10,7 +10,8 @@ turn_timeout = 300              # seconds
 output_dir   = "~/brainstorms"
 
 [api]
-listen = "127.0.0.1:7788"
+# This computer, and your devices on Tailscale. Browsers sign in with `brainstorm web`.
+listen = ["127.0.0.1:7788", "tailscale:7788"]
 
 # Moderates and writes summaries. Doesn't vote: Claude's opinion is its seat's.
 [chair]

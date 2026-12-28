@@ -7,11 +7,13 @@ import asyncio
 import contextlib
 import fcntl
 import getpass
+import ipaddress
 import json
 import os
 import secrets
 import signal
 import socket
+import subprocess
 import sys
 import traceback
 from pathlib import Path
@@ -24,9 +26,10 @@ KEEP_ALIVE = 15
 
 try:
     import uvicorn
-    from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request
-    from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
+    from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, Response
+    from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
     from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+    from fastapi.staticfiles import StaticFiles
     from pydantic import BaseModel
 except ImportError as e:
     venv.enter(e)
@@ -34,6 +37,7 @@ except ImportError as e:
 from .engine import Run  # noqa: E402
 from .fake import FakeDriver  # noqa: E402
 from .herdr import HerdrDriver  # noqa: E402
+from .signin import COOKIE_LASTS, LINK_LASTS, SignIn  # noqa: E402
 
 
 class NewSession(BaseModel):
@@ -57,6 +61,10 @@ class Finish(BaseModel):
 
 class Resume(BaseModel):
     space: str | None = None
+
+
+class Login(BaseModel):
+    code: str
 
 
 class Live:
@@ -188,28 +196,46 @@ def stored(session):
     """What can be said about a session that isn't running."""
     return {"id": session.id, **{k: session.info[k] for k in
             ("topic", "folder", "human", "created", "state")}, "file": session.info.get("file"),
-            "running": False}
+            "seat_names": session.info["seats"], "running": False}
 
 
-HOME_PAGE = """<!doctype html>
-<html lang="en"><meta charset="utf-8"><title>brainstorm</title>
-<meta name="viewport" content="width=device-width">
-<style>body { font: 1rem/1.5 system-ui; max-width: 36rem; margin: 4rem auto; padding: 0 1rem;
-color-scheme: light dark }</style>
-<h1>brainstorm is running</h1>
-<p>There is no web board yet. To start a brainstorm, type <code>brainstorm</code> in a Herdr tab.</p>
-<p><a href="/docs">The API</a>. Its Authorize button takes the token from
-<code>~/.local/share/brainstorm/token</code>.</p>
-</html>
-"""
+WEB = Path(__file__).parent / "web"
+PAGE_HEADERS = {
+    # Even if a model's text got past the sanitizer, it couldn't run or load anything.
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; "
+                               "img-src 'self'; connect-src 'self'; base-uri 'none'; "
+                               "form-action 'none'; frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "same-origin",
+    "Cache-Control": "no-cache",  # ask each time, so an update shows at once
+}
 
 
-def create_app(board, token):
+class PageFiles(StaticFiles):
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers.update(PAGE_HEADERS)
+        return response
+
+
+def create_app(board, token, urls):
+    signin = SignIn(token)
     bearer = HTTPBearer(auto_error=False, description="The contents of the token file")
 
-    def authorize(given: HTTPAuthorizationCredentials | None = Depends(bearer)):
+    def with_token(given: HTTPAuthorizationCredentials | None = Depends(bearer)):
         if not given or not secrets.compare_digest(given.credentials.encode(), token.encode()):
             raise HTTPException(401, "wrong or missing token", {"WWW-Authenticate": "Bearer"})
+
+    def own_page(request):
+        """Whether our own page sent this. Browsers attach the cookie for other ports' pages too."""
+        return request.headers.get("origin") == f"{request.url.scheme}://{request.headers.get('host')}"
+
+    def authorize(request: Request,
+                  given: HTTPAuthorizationCredentials | None = Depends(bearer)):
+        if given or not signin.valid(request.cookies.get(signin.cookie_name)):
+            with_token(given)
+        elif request.method != "GET" and not own_page(request):
+            raise HTTPException(403, "this didn't come from brainstorm's own page")
 
     @contextlib.asynccontextmanager
     async def lifespan(app):
@@ -223,9 +249,29 @@ def create_app(board, token):
     async def refused(request: Request, error: BoardError):
         return JSONResponse({"detail": str(error)}, 404 if isinstance(error, NotFound) else 409)
 
-    @app.get("/", response_class=HTMLResponse, include_in_schema=False)
+    @app.get("/", include_in_schema=False)
     async def front_page():
-        return HOME_PAGE
+        return FileResponse(WEB / "index.html", headers=PAGE_HEADERS)
+
+    app.mount("/web", PageFiles(directory=WEB))
+
+    @app.post("/api/v1/links", dependencies=[Depends(with_token)])
+    async def new_links():
+        """Links that sign a browser in, one for each address. Each works once."""
+        return {"links": [{**url, "url": f"{url['url']}/#login={signin.code()}"} for url in urls],
+                "expires_in": LINK_LASTS}
+
+    @app.post("/api/v1/login", status_code=204)
+    async def login(given: Login, response: Response):
+        """Trade the code from a link for a cookie."""
+        if not (cookie := signin.redeem(given.code)):
+            raise HTTPException(401, "this link was used already, or it is too old")
+        response.set_cookie(signin.cookie_name, cookie, max_age=COOKIE_LASTS, httponly=True,
+                            samesite="strict")
+
+    @app.post("/api/v1/logout", status_code=204)
+    async def logout(response: Response):
+        response.delete_cookie(signin.cookie_name, httponly=True, samesite="strict")
 
     api = APIRouter(prefix="/api/v1", dependencies=[Depends(authorize)])
 
@@ -327,16 +373,18 @@ async def follow(live, last):
 
 
 class Server(uvicorn.Server):
-    def __init__(self, board, app, url):
+    def __init__(self, board, app, urls):
         super().__init__(uvicorn.Config(app, log_level="warning", timeout_graceful_shutdown=2))
         self.board = board
-        self.url = url
+        self.urls = urls
 
     async def startup(self, sockets=None):
         await super().startup(sockets)
         # Only now can clients connect and signals stop it cleanly.
-        write_atomic(home() / "server.json", json.dumps({"url": self.url, "pid": os.getpid()}) + "\n")
-        print(f"brainstorm server on {self.url} (API description: {self.url}/docs)", flush=True)
+        url = self.urls[0]["url"]
+        write_atomic(home() / "server.json", json.dumps({"url": url, "pid": os.getpid()}) + "\n")
+        print(f"brainstorm server on {' and '.join(u['url'] for u in self.urls)} "
+              f"(API description: {url}/docs)", flush=True)
 
     async def shutdown(self, sockets=None):
         self.board.end_streams()  # they would never end by themselves
@@ -353,6 +401,45 @@ def load_token():
     if not token:
         raise BoardError(f"{path} is empty; delete it and start again")
     return token
+
+
+def tailscale_address():
+    try:
+        done = subprocess.run(["tailscale", "ip", "-4"], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+def listen(addresses):
+    """A socket and a URL for each address; Tailscale is left out while it's off."""
+    sockets, urls = [], []
+    try:
+        for wanted, port in addresses:
+            host = tailscale_address() if wanted == "tailscale" else wanted
+            if not host:
+                print("brainstorm: Tailscale is off, so only this computer can connect. "
+                      "Restart the server once it's on.", file=sys.stderr, flush=True)
+                continue
+            sock = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET)
+            sockets.append(sock)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                sock.bind((host, port))
+            except OSError as e:
+                raise BoardError(f"can't listen on {host}:{port}: {e.strerror}") from e
+            name = f"[{host}]" if ":" in host else host
+            urls.append({"url": f"http://{name}:{sock.getsockname()[1]}",
+                         "local": ipaddress.ip_address(host).is_loopback})
+        if not sockets:
+            raise BoardError("there is no address to listen on")
+    except BaseException:
+        for sock in sockets:
+            sock.close()
+        raise
+    # Clients on this computer use the first.
+    pairs = sorted(zip(sockets, urls), key=lambda pair: not pair[1]["local"])
+    return [s for s, _ in pairs], [u for _, u in pairs]
 
 
 def serve(fake=False):
@@ -374,22 +461,15 @@ def serve(fake=False):
             if session.running:  # left behind by a server that crashed
                 session.update(state="suspended")
 
-        family = socket.AF_INET6 if ":" in settings.host else socket.AF_INET
-        with socket.socket(family) as sock:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            try:
-                sock.bind((settings.host, settings.port))
-            except OSError as e:
-                raise BoardError(f"can't listen on {settings.host}:{settings.port}: "
-                                 f"{e.strerror}") from e
-            host = f"[{settings.host}]" if ":" in settings.host else settings.host
-            url = f"http://{host}:{sock.getsockname()[1]}"
-            board = Board(settings, FakeDriver if fake else HerdrDriver)
-            server = Server(board, create_app(board, load_token()), url)
-            try:
-                server.run(sockets=[sock])
-            except KeyboardInterrupt:
-                pass
-            finally:
-                address.unlink(missing_ok=True)
-                board.close()
+        sockets, urls = listen(settings.listen)
+        board = Board(settings, FakeDriver if fake else HerdrDriver)
+        server = Server(board, create_app(board, load_token(), urls), urls)
+        try:
+            server.run(sockets=sockets)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            address.unlink(missing_ok=True)
+            board.close()
+            for sock in sockets:
+                sock.close()

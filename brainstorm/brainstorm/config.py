@@ -10,6 +10,8 @@ from .store import RESERVED, BoardError, check_name
 
 SHIPPED = Path(__file__).resolve().parents[1] / "config.toml"
 DEFAULT_EFFORT = "high"
+# The addresses Tailscale gives out.
+TAILNET = tuple(map(ipaddress.ip_network, ("100.64.0.0/10", "fd7a:115c:a1e0::/48")))
 
 
 @dataclass(frozen=True)
@@ -27,8 +29,7 @@ class Config:
     seats: tuple
     max_rounds: int
     turn_timeout: float
-    host: str
-    port: int
+    listen: tuple  # of (host, port); the host can be "tailscale"
     output_dir: Path
 
     def pick(self, names):
@@ -66,10 +67,10 @@ def _parse(path):
 
 
 def _config(data):
-    host, _, port = data["api"]["listen"].rpartition(":")
-    if not ipaddress.ip_address(host).is_loopback:
-        raise ValueError("api.listen must be a local address like 127.0.0.1:7788; "
-                         "use an SSH tunnel to reach it from elsewhere")
+    listen = data["api"]["listen"]
+    listen = tuple(map(_address, [listen] if isinstance(listen, str) else listen))
+    if not listen:
+        raise ValueError("api.listen needs at least one address")
     chair, seats = _member(data["chair"]), tuple(_member(s) for s in data["seat"])
     names = [chair.name, *(s.name for s in seats)]
     if len(set(names)) != len(names) or RESERVED.intersection(names):
@@ -83,8 +84,18 @@ def _config(data):
     output_dir = Path(data["output_dir"]).expanduser()
     if not output_dir.is_absolute():
         raise ValueError("output_dir must be a full path, or start with ~")
-    return Config(chair, seats, data["max_rounds"], data["turn_timeout"], host, int(port),
-                  output_dir)
+    return Config(chair, seats, data["max_rounds"], data["turn_timeout"], listen, output_dir)
+
+
+def _address(text):
+    host, _, port = text.rpartition(":")
+    host = host.strip("[]")
+    if host != "tailscale":
+        ip = ipaddress.ip_address(host)
+        if not ip.is_loopback and not any(ip in network for network in TAILNET):
+            raise ValueError(f"api.listen can't be {text}: only this computer (127.0.0.1:7788) "
+                             "and Tailscale (tailscale:7788) are allowed")
+    return host, int(port)
 
 
 def _member(data):

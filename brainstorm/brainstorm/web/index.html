@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>brainstorm</title>
+<link rel="icon" href="/web/icon.svg">
+<link rel="stylesheet" href="/web/style.css">
+<script type="module" src="/web/app.js"></script>
+</head>
+<body>
+<noscript>The board needs JavaScript.</noscript>
+
+<main id="signin" hidden>
+  <h1>brainstorm</h1>
+  <p id="signin-why" role="alert"></p>
+  <p>To sign in, run this on the computer brainstorm runs on:</p>
+  <pre><code>brainstorm web</code></pre>
+  <p>It opens the board there, and shows a link and a QR code for your other devices.</p>
+</main>
+
+<div id="app" hidden>
+  <nav id="sessions" aria-label="Sessions">
+    <header><h1>brainstorm</h1><button id="signout" type="button">Sign out</button></header>
+    <ul id="session-list"></ul>
+    <p id="no-sessions" hidden>No brainstorms yet. Type <code>brainstorm</code> in a Herdr tab to start one.</p>
+  </nav>
+  <main id="board">
+    <header id="top" hidden>
+      <a id="back" href="#/" aria-label="All sessions">‹</a>
+      <div><h2 id="topic"></h2><p id="phase"></p></div>
+    </header>
+    <div id="log" tabindex="0" aria-label="Discussion"><div id="entries"></div></div>
+    <button id="newest" type="button" hidden>New messages ↓</button>
+    <footer id="bottom" hidden>
+      <ul id="seats" aria-label="Models"></ul>
+      <p id="hint" role="status"></p>
+    </footer>
+    <p id="pick">Pick a session to read it.</p>
+  </main>
+</div>
+</body>
+</html>
