@@ -1,0 +1,36 @@
+# Defaults for brainstorm. Not read yet: the launcher that uses it comes in step 3.
+# effort defaults to "high"; without a model, the CLI's own default is used.
+
+max_rounds   = 6
+turn_timeout = 300              # seconds
+output_dir   = "~/brainstorms"
+
+[api]
+listen = "127.0.0.1:7788"
+
+# Moderates and writes summaries. Doesn't vote: Claude's opinion is its seat's.
+[chair]
+name   = "chair"
+effort = "high"
+argv   = ["claude", "--allowedTools=Bash(brainstorm *),Read,Grep,Glob"]
+
+[[seat]]
+name   = "claude"
+effort = "high"
+argv   = ["claude", "--allowedTools=Bash(brainstorm *),Read,Grep,Glob"]
+
+[[seat]]
+name   = "codex"
+effort = "high"
+argv   = ["codex", "--no-daemon", "-s", "workspace-write", "-a", "never", "-C", "{seat_dir}"]
+
+[[seat]]
+name   = "agy"
+effort = "high"
+argv   = ["agy", "--no-server"]
+
+[[seat]]
+name   = "opencode"
+model  = "openrouter/qwen/qwen4-35b-a3b"
+effort = "high"
+argv   = ["opencode", "--standalone"]
