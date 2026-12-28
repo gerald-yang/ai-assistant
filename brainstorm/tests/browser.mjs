@@ -1,5 +1,5 @@
 // Drives the web board in a headless Chrome of its own. Run by test_web.py:
-//   node browser.mjs CHROME '{"link": …, "used": …, "running": ID, "hostile": ID, "server": PID, "shots": DIR}'
+//   node browser.mjs CHROME '{"link": …, "used": …, "running": ID, "hostile": ID, "long": ID, "server": PID, "shots": DIR}'
 // Prints {"check name": true or what was wrong}.
 
 import { spawn } from "node:child_process";
@@ -120,7 +120,7 @@ try {
   await check("scripts can't read the cookie", `document.cookie === ""`);
   await send("Page.reload");
   await check("still signed in after a reload", visible("sessions"));
-  await check("the sessions are listed", `document.querySelectorAll("#session-list a").length === 2`);
+  await check("the sessions are listed", `document.querySelectorAll("#session-list a").length === 3`);
 
   await goTo(`#/s/${given.running}`);
   await check("a discussion runs to its conclusion",
@@ -146,6 +146,19 @@ try {
   await page(`document.getElementById("back").click()`);
   await check("and then the list alone", `!${visible("board")} && ${visible("sessions")}`);
   await shot("phone-list");
+
+  for (const [width, height, mobile] of [[390, 780, true], [1200, 800, false]]) {
+    await size(width, height, mobile);
+    await goTo(`#/s/${given.long}`);
+    await check(`a long topic leaves the chat in view at ${width}`, `(() => {
+      const last = [...document.querySelectorAll(".entry")].at(-1)?.getBoundingClientRect();
+      return last?.left >= 0 && last.right <= innerWidth && last.bottom <= innerHeight
+        && document.documentElement.scrollWidth <= innerWidth
+        && document.documentElement.scrollHeight <= innerHeight; })()`, 3000);
+    await shot(`long-${width}`);
+    await goTo("#/");
+  }
+  await size(390, 780, true);
 
   // Taking part, first from the phone.
   await goTo(`#/s/${given.running}`);

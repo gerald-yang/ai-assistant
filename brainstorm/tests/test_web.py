@@ -245,10 +245,18 @@ class Web(test_server.Server):
             log.append("codex", HOSTILE)
             log.close()
             session.update(state="suspended")
+            # People paste whole reviews as the topic.
+            pasted = "A review of my patch:\n\n" + "1. This_is_a_long_finding(with, code) in it. " * 60
+            long = Session.create(["codex"], self.home, pasted, "gerald", "chair")
+            log = LogWriter(long)
+            log.append("human", pasted)
+            log.append("codex", "what I think of it")
+            log.close()
+            long.update(state="suspended")
         running = self.new(topic="How should we cache the results?", seats=["claude", "codex", "agy"])
         used = self.link()
         self.ask("POST", "/api/v1/login", {"code": used.split("#login=")[1]})
-        given = {"link": self.link(), "used": used, "running": running["id"], "hostile": session.id,
+        given = {"link": self.link(), "used": used, "running": running["id"], "hostile": session.id, "long": long.id,
                  "server": self.server.pid, "shots": os.environ.get("BRAINSTORM_SHOTS")}
         done = subprocess.run(["node", str(Path(__file__).with_name("browser.mjs")), CHROME,
                                json.dumps(given)], capture_output=True, text=True, timeout=170)
