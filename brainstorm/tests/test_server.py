@@ -1,0 +1,139 @@
+"""The real server and the real seat commands, with scripted models."""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+CLI = Path(__file__).resolve().parents[1] / "bin" / "brainstorm"
+VENV = Path("~/.local/share/brainstorm/venv/bin/python").expanduser()
+
+
+@unittest.skipUnless(VENV.exists(), "run brainstorm/setup.sh first")
+class Server(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name) / "home"
+        config = Path(tmp.name) / "config.toml"
+        config.write_text('[api]\nlisten = "127.0.0.1:0"\n')
+        self.env = {**os.environ, "BRAINSTORM_HOME": str(self.home),
+                    "BRAINSTORM_CONFIG": str(config), "BRAINSTORM_FAKE_DELAY": "0.1"}
+        self.start()
+        self.addCleanup(lambda: self.server.poll() is None and self.stop())
+
+    def start(self):
+        self.server = subprocess.Popen([sys.executable, CLI, "server", "--fake"], env=self.env,
+                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        line = self.server.stdout.readline()
+        self.assertIn("brainstorm server on", line)
+        self.url = json.loads((self.home / "server.json").read_text())["url"]
+        self.token = (self.home / "token").read_text()
+
+    def stop(self):
+        self.server.terminate()
+        output = self.server.communicate(timeout=10)[0]
+        self.assertEqual(output, "")
+
+    def request(self, method, path, body=None, token=None, headers=()):
+        request = urllib.request.Request(
+            f"{self.url}/api/v1{path}", method=method,
+            data=None if body is None else json.dumps(body).encode(),
+            headers={"Authorization": f"Bearer {token or self.token}",
+                     "Content-Type": "application/json", **dict(headers)})
+        return urllib.request.urlopen(request, timeout=20)
+
+    def call(self, *args, **kwargs):
+        with self.request(*args, **kwargs) as response:
+            return json.load(response)
+
+    def status_of(self, *args, **kwargs):
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self.request(*args, **kwargs)
+        caught.exception.close()
+        return caught.exception.code
+
+    def new(self, **fields):
+        return self.call("POST", "/sessions", {"folder": str(self.home), **fields})
+
+    def follow(self, path, until, headers=()):
+        events, event = [], {}
+        with self.request("GET", path, headers=headers) as stream:
+            for raw in stream:
+                line = raw.decode().rstrip("\n")
+                if line.startswith(":"):
+                    continue
+                if line:
+                    key, _, value = line.partition(": ")
+                    event[key] = value
+                    continue
+                event["data"] = json.loads(event["data"])
+                events.append(event)
+                if until(event):
+                    return events
+                event = {}
+
+    def test_discussion_to_a_conclusion(self):
+        session = self.new(topic="How should we cache X?")
+        path = f"/sessions/{session['id']}"
+        self.assertEqual([(s["name"], s["effort"]) for s in session["seats"]],
+                         [(n, "high") for n in ("chair", "claude", "codex", "agy", "opencode")])
+        events = self.follow(path + "/events", lambda e: e["event"] == "status"
+                             and e["data"]["state"] == "waiting")
+        self.assertEqual(events[-1]["data"]["reason"], "concluded")
+        self.assertEqual(set(events[-1]["data"]["proposal"]["votes"].values()), {"yes"})
+        entries = [e["data"] for e in events if e["event"] == "entry"]
+        self.assertEqual([e["seq"] for e in entries], list(range(1, len(entries) + 1)))
+        self.assertEqual(self.call("GET", path + "/messages"), entries)
+        self.assertEqual(self.call("GET", path + "/messages?after=3"), entries[3:])
+        # A dropped connection carries on from the last event it saw.
+        again = self.follow(path + "/events", lambda e: e["event"] == "status",
+                            headers={"Last-Event-ID": "3"})
+        self.assertEqual([e["data"] for e in again[:-1]], entries[3:])
+
+        self.assertTrue(self.call("POST", path + "/summarize")["summary_pending"])
+        summary = self.follow(path + f"/events?after={len(entries)}",
+                              lambda e: e["event"] == "entry")[-1]["data"]
+        self.assertEqual((summary["kind"], summary["to"]), ("summary", "human"))
+
+    def test_stop_post_and_next(self):
+        path = f"/sessions/{self.new(seats=['codex', 'claude'])['id']}"
+        self.assertEqual(self.status_of("POST", path + "/next"), 409)
+        self.assertEqual(self.call("POST", path + "/messages", {"text": "hi"})["from"], "human")
+        self.assertEqual(self.call("POST", path + "/stop")["reason"], "stopped")
+        self.assertEqual(self.call("POST", path + "/next")["round"], 2)
+        self.assertEqual(self.call("GET", path)["topic"], "hi")
+
+    def test_refusals(self):
+        self.assertEqual(self.status_of("GET", "/sessions", token="wrong"), 401)
+        self.assertEqual(self.status_of("GET", "/sessions/nope"), 404)
+        self.assertEqual(self.status_of("GET", "/sessions/..%2f..%2fetc"), 404)
+        self.assertEqual(self.status_of("POST", "/sessions", {"folder": "/nope"}), 409)
+        self.assertEqual(self.status_of(
+            "POST", "/sessions", {"folder": "/tmp", "seats": ["gpt"]}), 409)
+        self.assertEqual(self.status_of("POST", "/sessions", {}), 422)
+        self.assertEqual((self.home / "token").stat().st_mode & 0o777, 0o600)
+        second = subprocess.run([sys.executable, CLI, "server", "--fake"], env=self.env,
+                                capture_output=True, text=True, timeout=20)
+        self.assertIn("already running", second.stderr)
+
+    def test_restart_keeps_the_chat(self):
+        path = f"/sessions/{self.new(topic='hello')['id']}"
+        with self.request("GET", path + "/events"):  # an open stream must not hold up the exit
+            started = time.monotonic()
+            self.stop()
+            self.assertLess(time.monotonic() - started, 5)
+        self.start()
+        self.assertEqual(self.call("GET", path)["state"], "suspended")
+        self.assertEqual(self.call("GET", path + "/messages")[0]["text"], "hello")
+        self.assertEqual(self.status_of("POST", path + "/messages", {"text": "x"}), 409)
+
+
+if __name__ == "__main__":
+    unittest.main()

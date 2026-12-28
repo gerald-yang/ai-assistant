@@ -1,0 +1,91 @@
+"""Settings: the shipped config.toml, with the person's own on top."""
+
+import ipaddress
+import os
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+from .store import RESERVED, BoardError, check_name
+
+SHIPPED = Path(__file__).resolve().parents[1] / "config.toml"
+DEFAULT_EFFORT = "high"
+
+
+@dataclass(frozen=True)
+class Member:
+    name: str
+    argv: tuple
+    effort: str = DEFAULT_EFFORT
+    model: str | None = None
+
+
+@dataclass(frozen=True)
+class Config:
+    chair: Member
+    seats: tuple
+    max_rounds: int
+    turn_timeout: float
+    host: str
+    port: int
+
+    def pick(self, names):
+        """The seats with these names, or all of them for None."""
+        if names is None:
+            return list(self.seats)
+        known = {s.name: s for s in self.seats}
+        if unknown := [n for n in names if n not in known]:
+            raise BoardError(f"no seat {unknown[0]!r} in the config; seats: {', '.join(known)}")
+        if not names:
+            raise BoardError("a brainstorm needs at least one seat")
+        return [known[n] for n in dict.fromkeys(names)]
+
+
+def user_path():
+    return Path(os.environ.get("BRAINSTORM_CONFIG") or "~/.config/brainstorm/config.toml").expanduser()
+
+
+def load():
+    data = _parse(SHIPPED)
+    if user_path().exists():
+        data |= _parse(user_path())
+    try:
+        return _config(data)
+    except (KeyError, TypeError, ValueError, AttributeError) as e:
+        why = f"missing {e}" if isinstance(e, KeyError) else e
+        raise BoardError(f"bad config ({user_path()}): {why}") from e
+
+
+def _parse(path):
+    try:
+        return tomllib.loads(path.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as e:
+        raise BoardError(f"{path}: {e}") from e
+
+
+def _config(data):
+    host, _, port = data["api"]["listen"].rpartition(":")
+    if not ipaddress.ip_address(host).is_loopback:
+        raise ValueError("api.listen must be a local address like 127.0.0.1:7788; "
+                         "use an SSH tunnel to reach it from elsewhere")
+    chair, seats = _member(data["chair"]), tuple(_member(s) for s in data["seat"])
+    names = [chair.name, *(s.name for s in seats)]
+    if len(set(names)) != len(names) or RESERVED.intersection(names):
+        raise ValueError(f"names must be unique and not {', '.join(sorted(RESERVED))}")
+    if not seats:
+        raise ValueError("at least one [[seat]] is needed")
+    if type(data["max_rounds"]) is not int or data["max_rounds"] < 1:
+        raise ValueError("max_rounds must be a whole number, 1 or more")
+    if type(data["turn_timeout"]) not in (int, float) or not data["turn_timeout"] > 0:
+        raise ValueError("turn_timeout must be a number of seconds above 0")
+    return Config(chair, seats, data["max_rounds"], data["turn_timeout"], host, int(port))
+
+
+def _member(data):
+    if unknown := data.keys() - {"name", "argv", "effort", "model"}:
+        raise ValueError(f"unknown setting {sorted(unknown)[0]!r} for {data.get('name')}")
+    argv = data["argv"]
+    if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv):
+        raise ValueError(f"argv of {data['name']} must be a list of strings")
+    return Member(check_name(data["name"], "seat name"), tuple(argv),
+                  data.get("effort", DEFAULT_EFFORT), data.get("model"))

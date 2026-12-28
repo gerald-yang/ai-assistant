@@ -26,12 +26,17 @@ from pathlib import Path
 HUMAN = "human"
 RESERVED = {HUMAN, "all", "system"}
 MAX_POST_BYTES = 256 * 1024
-KINDS = {"message", "pass"}
+SEAT_KINDS = {"message", "pass", "vote"}
+CHAIR_KINDS = {"continue", "propose", "ask", "summary"}
 _NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 
 
 class BoardError(Exception):
     """Something the person or model running the command can act on."""
+
+
+class NotFound(BoardError):
+    pass
 
 
 def home():
@@ -65,8 +70,8 @@ class Session:
         self.info = json.loads((self.path / "session.json").read_text(encoding="utf-8"))
 
     @classmethod
-    def create(cls, seats, folder, topic="", human_name="human"):
-        names = [check_name(s, "seat name") for s in seats]
+    def create(cls, seats, folder, topic="", human_name="human", chair="chair"):
+        names = [check_name(s, "seat name") for s in [*seats, chair]]
         if len(set(names)) != len(names):
             raise BoardError("seat names must be unique")
         if taken := RESERVED.intersection(names):
@@ -82,8 +87,9 @@ class Session:
             "topic": topic,
             "folder": str(Path(folder).resolve()),
             "human": human_name,
-            "seats": names,
-            "state": "open",
+            "seats": names[:-1],
+            "chair": chair,
+            "state": "waiting",
             "created": now(),
         }
         # Last, because a folder with a session.json counts as a session.
@@ -94,7 +100,7 @@ class Session:
     def open(cls, session_id):
         path = home() / "sessions" / check_name(session_id, "session")
         if not (path / "session.json").is_file():
-            raise BoardError(f"no session {session_id!r}")
+            raise NotFound(f"no session {session_id!r}")
         return cls(path)
 
     @classmethod
@@ -105,13 +111,18 @@ class Session:
     def finished(self):
         return self.info["state"] == "finished"
 
+    @property
+    def running(self):
+        return self.info["state"] not in ("finished", "suspended")
+
     def update(self, **changes):
         self.info.update(changes)
         write_atomic(self.path / "session.json", json.dumps(self.info, indent=2) + "\n")
 
     def seat(self, name):
-        if name not in self.info["seats"]:
-            raise BoardError(f"no seat {name!r} in {self.id}; seats: {', '.join(self.info['seats'])}")
+        names = [*self.info["seats"], self.info["chair"]]
+        if name not in names:
+            raise NotFound(f"no seat {name!r} in {self.id}; seats: {', '.join(names)}")
         return Seat(self, name)
 
     def entries(self, after=0):
@@ -154,7 +165,7 @@ class LogWriter:
         except BaseException:
             self._f.close()
             raise
-        self._seq = len(entries)
+        self.entries = entries
         self._collected = {e["post"] for e in entries if "post" in e}
 
     def __enter__(self):
@@ -168,7 +179,7 @@ class LogWriter:
 
     def append(self, sender, text, kind="message", to="all", **fields):
         """Add an entry. `to` is "all", or "human" for what seats aren't sent."""
-        entry = {"seq": self._seq + 1, "ts": now(), "from": sender, "to": to,
+        entry = {"seq": len(self.entries) + 1, "ts": now(), "from": sender, "to": to,
                  "kind": kind, "text": text, **fields}
         line = json.dumps(entry, ensure_ascii=False).encode() + b"\n"
         start = self._f.tell()
@@ -181,32 +192,41 @@ class LogWriter:
             self._f.truncate(start)
             self._f.seek(start)
             raise
-        self._seq += 1
+        self.entries.append(entry)
         return entry
 
-    def collect(self, seat_name, **fields):
-        """Move a seat's waiting posts into the log and return the new entries."""
-        added = []
+    def waiting(self, seat_name):
+        """A seat's posts that aren't in the log yet, as (path, post)."""
         seat = self.session.seat(seat_name)
+        posts = []
         for path in seat.waiting():
-            post_id = f"{seat_name}/{path.name}"
-            if post_id not in self._collected:
-                try:
-                    post = _load_post(path)
-                except BoardError:
-                    rejected = seat.path / "rejected"
-                    rejected.mkdir(exist_ok=True)
-                    os.replace(path, rejected / path.name)
-                    continue
-                # The folder says who posted; the file's contents don't get to.
-                added.append(self.append(seat_name, post["text"], kind=post["kind"],
-                                         post=post_id, posted=post["ts"], **fields))
-                self._collected.add(post_id)
-            path.unlink()
-        return added
+            if f"{seat_name}/{path.name}" in self._collected:
+                path.unlink()  # logged just before a crash
+                continue
+            try:
+                posts.append((path, _load_post(path, seat.kinds)))
+            except BoardError:
+                self.set_aside(path)
+        return posts
+
+    def take(self, seat_name, path, post, **fields):
+        """Move a waiting post into the log."""
+        # The folder says who posted; the file's contents don't get to.
+        post_id = f"{seat_name}/{path.name}"
+        entry = self.append(seat_name, post=post_id, posted=post["ts"],
+                            **{k: v for k, v in post.items() if k != "ts"}, **fields)
+        self._collected.add(post_id)
+        path.unlink()
+        return entry
+
+    def set_aside(self, path):
+        """Keep a post that can't be used, out of the way."""
+        rejected = path.parent.parent / "rejected"
+        rejected.mkdir(exist_ok=True)
+        os.replace(path, rejected / path.name)
 
 
-def _load_post(path):
+def _load_post(path, kinds):
     try:
         # A link here could pull any file the person can read onto the board.
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -220,12 +240,16 @@ def _load_post(path):
     if len(data) > MAX_POST_BYTES * 2:
         raise BoardError(f"{path} is too long")
     try:
-        post = json.loads(data)
-        ok = (post["kind"] in KINDS and isinstance(post["text"], str)
+        raw = json.loads(data)
+        post = {"kind": raw["kind"], "text": raw["text"], "ts": raw["ts"]}
+        ok = (post["kind"] in kinds and isinstance(post["text"], str)
               and isinstance(post["ts"], str)
               and (post["text"].strip() or post["kind"] == "pass"))
-        post["text"].encode()
-    except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as e:
+        if post["kind"] == "vote":
+            post.update(vote=raw["vote"], proposal=raw["proposal"])
+            ok = ok and post["vote"] in ("yes", "no") and type(post["proposal"]) is int
+        json.dumps(post, ensure_ascii=False).encode()
+    except (ValueError, KeyError, TypeError, RecursionError) as e:
         raise BoardError(f"{path} is not a post: {e}") from e
     if not ok:
         raise BoardError(f"{path} is not a post")
@@ -240,8 +264,12 @@ class Seat:
         self.name = name
         self.path = session.path / "seats" / name
         self.outbox = self.path / "outbox"
+        self.kinds = CHAIR_KINDS if name == session.info["chair"] else SEAT_KINDS
 
-    def post(self, text, kind="message"):
+    def post(self, text, kind="message", **fields):
+        if kind not in self.kinds:
+            who = "the chair" if self.kinds is CHAIR_KINDS else "a seat"
+            raise BoardError(f"{who} can't post a {kind}; nothing was posted")
         if self.session.finished:
             raise BoardError(f"session {self.session.id} is finished; nothing was posted")
         text = text.strip()
@@ -251,9 +279,17 @@ class Seat:
             raise BoardError(f"message is over {MAX_POST_BYTES // 1024} KB; nothing was posted")
         # The time keeps a seat's posts in order; the suffix keeps them apart.
         path = self.outbox / f"{time.time_ns()}-{secrets.token_hex(4)}.json"
-        write_atomic(path, json.dumps({"ts": now(), "kind": kind, "text": text},
+        write_atomic(path, json.dumps({"ts": now(), "kind": kind, "text": text, **fields},
                                       ensure_ascii=False))
         return path
+
+    def vote(self, choice, reason):
+        # Counted for the proposal this seat has read, not one that just came in.
+        seen = [e["proposal"] for e in self.session.entries()
+                if e["kind"] == "propose" and e["seq"] <= self.cursor]
+        if not seen:
+            raise BoardError("you haven't read a proposal to vote on; run brainstorm read first")
+        return self.post(reason, "vote", vote=choice, proposal=seen[-1])
 
     def waiting(self):
         """Posts the server hasn't collected, oldest first."""

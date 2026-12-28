@@ -1,0 +1,454 @@
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from brainstorm import config  # noqa: E402
+from brainstorm.engine import Run, Status  # noqa: E402
+from brainstorm.store import BoardError, Session  # noqa: E402
+
+SEATS = ["claude", "codex", "agy"]
+
+
+class Driver:
+    """Seats that do only what the test tells them to."""
+
+    def __init__(self):
+        self.states, self.wakes, self.interrupts = {}, [], []
+
+    def open(self, name):
+        self.states[name] = Status("ready")
+
+    def state(self, name):
+        return self.states[name]
+
+    def wake(self, name, text):
+        self.states[name] = Status("working")
+        self.wakes.append((name, text))
+
+    def interrupt(self, name):
+        self.states[name] = Status("ready")
+        self.interrupts.append(name)
+
+    def close(self):
+        pass
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        env = mock.patch.dict(os.environ, {"BRAINSTORM_HOME": tmp.name})
+        env.start()
+        self.addCleanup(env.stop)
+        self.now = 0
+        self.driver = Driver()
+        self.session = Session.create(SEATS, tmp.name, "", "gerald")
+        self.run_ = Run(self.session, self.driver, max_rounds=3, turn_timeout=300,
+                        clock=lambda: self.now)
+        self.addCleanup(self.run_.close)
+
+    def tick(self):
+        self.run_.tick()
+
+    def woken(self):
+        """Who has been woken since the last call."""
+        names = [n for n, _ in self.driver.wakes]
+        self.last_text = dict(self.driver.wakes)
+        self.driver.wakes.clear()
+        return names
+
+    def answer(self, name, text="hm", kind="message", end=True, **fields):
+        self.session.seat(name).post(text, kind, **fields)
+        if end:
+            self.driver.states[name] = Status("ready")
+
+    def all_answer(self, **fields):
+        self.tick()
+        for name in SEATS:
+            self.answer(name, **fields)
+        self.tick()
+
+    def chair(self, kind, text="well"):
+        self.tick()
+        self.answer("chair", text, kind)
+        self.tick()
+
+    def kinds(self):
+        return [e["kind"] for e in self.run_.log.entries]
+
+    def where(self):
+        return self.run_.state, self.run_.reason or self.run_.phase
+
+    def start(self):
+        self.run_.say("How should we cache X?")
+        self.tick()
+
+    def to_vote(self):
+        self.start()
+        self.all_answer()
+        self.chair("propose", "use X")
+        self.tick()
+        self.woken()
+
+    def vote(self, name, choice, proposal=1):
+        self.answer(name, "because", "vote", vote=choice, proposal=proposal)
+
+
+class Rounds(Case):
+    def test_nobody_is_woken_before_a_topic(self):
+        self.tick()
+        self.assertEqual((self.woken(), self.where()), ([], ("waiting", "topic")))
+        with self.assertRaises(BoardError):
+            self.run_.next()
+
+    def test_first_round_is_blind(self):
+        self.start()
+        self.assertEqual(self.woken(), SEATS)
+        self.assertIn("nobody sees", self.last_text["codex"])
+        self.answer("claude", "mine")
+        self.tick()
+        self.assertNotIn("message", self.kinds()[1:])
+        self.assertEqual(self.session.seat("codex").history()[0][-1]["from"], "human")
+        self.answer("codex")
+        self.answer("agy", "", "pass")
+        self.tick()
+        self.assertEqual(self.where(), ("discussing", "chair"))
+        self.assertEqual(self.kinds().count("message"), 3)
+        self.assertEqual(self.woken(), ["chair"])
+
+    def test_later_rounds_are_not_blind_and_brief_only_once(self):
+        self.start()
+        self.assertIn("one of several models", self.driver.wakes[0][1])
+        self.all_answer()
+        self.chair("continue", "what about invalidation?")
+        self.tick()
+        self.woken()
+        self.assertNotIn("one of several models", self.last_text["claude"])
+        self.answer("claude", "second")
+        self.tick()
+        self.assertEqual(self.session.seat("codex").history()[0][-1]["text"], "second")
+
+    def test_busy_seat_is_woken_when_it_is_free(self):
+        self.start()
+        self.tick()
+        for name in SEATS:
+            self.answer(name, end=name != "codex")
+        self.tick()
+        self.chair("continue")
+        self.woken()
+        self.tick()
+        self.assertNotIn("codex", self.woken())
+        self.driver.states["codex"] = Status("ready")
+        self.tick()
+        self.assertEqual(self.woken(), ["codex"])
+
+    def test_round_limit_pauses_and_the_person_resumes(self):
+        self.start()
+        for _ in range(3):
+            self.all_answer()
+            self.chair("continue")
+        self.assertEqual(self.where(), ("waiting", "round_limit"))
+        self.run_.say("go on")
+        self.assertEqual((self.where(), self.run_.round, self.run_.limit),
+                         (("discussing", "seats"), 4, 6))
+
+    def test_proposal_after_the_last_round_gets_its_vote_but_only_one(self):
+        self.start()
+        for _ in range(2):
+            self.all_answer()
+            self.chair("continue")
+        self.all_answer()
+        self.chair("propose")
+        self.assertEqual((self.run_.round, self.where()), (4, ("discussing", "seats")))
+        self.tick()
+        for name in SEATS:
+            self.vote(name, "no")
+        self.tick()
+        self.chair("propose")
+        self.assertEqual(self.where(), ("waiting", "round_limit"))
+
+    def test_question_for_the_person(self):
+        self.start()
+        self.all_answer()
+        self.chair("ask", "which budget?")
+        self.assertEqual(self.where(), ("waiting", "question"))
+        self.woken()
+        self.tick()
+        self.assertEqual(self.woken(), [])
+
+
+class Votes(Case):
+    def test_all_yes_concludes(self):
+        self.to_vote()
+        for name in SEATS:
+            self.assertEqual(self.run_.state, "discussing")
+            self.vote(name, "yes")
+            self.tick()
+        self.assertEqual(self.where(), ("waiting", "concluded"))
+        self.assertEqual(self.run_.snapshot()["proposal"]["result"], "accepted")
+
+    def test_one_no_goes_back_to_the_chair(self):
+        self.to_vote()
+        for name, choice in zip(SEATS, ("yes", "no", "yes")):
+            self.vote(name, choice)
+        self.tick()
+        self.assertEqual(self.where(), ("discussing", "chair"))
+        self.woken()
+        self.assertIn("P1 was not accepted: claude yes, codex no, agy yes", self.last_text["chair"])
+
+    def test_talk_is_not_a_vote_and_neither_is_an_old_one(self):
+        self.to_vote()
+        self.answer("claude", "I like it")
+        self.vote("codex", "yes", proposal=7)
+        self.tick()
+        self.assertEqual(sorted(self.woken()), ["claude", "codex"])
+        self.assertEqual(self.run_.proposal["votes"], {})
+        self.assertIn("Your last turn ended", self.last_text["claude"])
+
+    def test_conclusion_says_who_did_not_vote(self):
+        self.to_vote()
+        self.driver.states["agy"] = Status("gone")
+        self.vote("claude", "yes")
+        self.vote("codex", "yes")
+        self.tick()
+        self.assertEqual(self.where(), ("waiting", "concluded"))
+        self.assertIn("agy", self.run_.log.entries[-1]["text"])
+
+    def test_chair_cannot_conclude_by_itself(self):
+        self.to_vote()
+        self.answer("chair", "all agree", "propose")
+        self.tick()
+        self.assertEqual(self.run_.proposal["number"], 1)
+        self.assertEqual(self.where(), ("discussing", "seats"))
+
+
+class Absence(Case):
+    def absent(self):
+        return {e["seat"]: e["text"] for e in self.run_.log.entries if e["kind"] == "absent"}
+
+    def test_one_reminder(self):
+        self.start()
+        self.woken()
+        self.driver.states["codex"] = Status("ready")
+        self.tick()
+        self.assertEqual((self.woken(), self.absent()), (["codex"], {}))
+        self.driver.states["codex"] = Status("ready")
+        self.tick()
+        self.assertEqual(self.absent(), {"codex": "finished without posting"})
+
+    def test_error_timeout_and_blocked(self):
+        self.start()
+        self.driver.states["claude"] = Status("error", "rate limit")
+        self.driver.states["codex"] = Status("blocked")
+        self.tick()
+        self.assertEqual(self.absent(), {"claude": "error: rate limit"})
+        self.now = 301
+        self.answer("agy")
+        self.tick()
+        self.assertIn("permission", self.absent()["codex"])
+        self.assertEqual(self.driver.interrupts, [])
+        self.assertEqual(self.where(), ("discussing", "chair"))
+        self.woken()
+        self.assertIn("claude didn't answer (error: rate limit)", self.last_text["chair"])
+
+    def test_slow_seat_is_interrupted_and_a_late_answer_still_lands(self):
+        self.start()
+        self.answer("claude")
+        self.answer("agy")
+        self.now = 301
+        self.tick()
+        self.assertEqual(self.driver.interrupts, ["codex"])
+        self.answer("codex", "sorry, late")
+        self.tick()
+        self.assertEqual(self.run_.log.entries[-1]["text"], "sorry, late")
+
+    def test_failed_seat_is_tried_again_next_round(self):
+        self.start()
+        self.driver.states["claude"] = Status("error")
+        self.answer("codex")
+        self.answer("agy")
+        self.tick()
+        self.woken()
+        self.chair("continue")
+        self.tick()
+        self.assertIn("claude", self.woken())
+
+    def test_everyone_gone_stops_instead_of_looping(self):
+        self.start()
+        for name in SEATS:
+            self.driver.states[name] = Status("gone")
+        self.tick()
+        self.assertEqual(self.where(), ("waiting", "error"))
+
+    def test_silent_chair_pauses(self):
+        self.start()
+        self.all_answer()
+        for _ in range(2):
+            self.driver.states["chair"] = Status("ready")
+            self.tick()
+        self.assertEqual(self.where(), ("waiting", "error"))
+        self.assertEqual(self.run_.log.entries[-1]["text"], "the chair finished without posting")
+
+
+class Person(Case):
+    def test_stop(self):
+        self.start()
+        self.answer("claude", "held back")
+        self.run_.stop()
+        self.assertEqual(self.where(), ("waiting", "stopped"))
+        self.assertEqual(sorted(self.driver.interrupts), ["agy", "codex"])
+        self.assertIn("held back", [e["text"] for e in self.run_.log.entries])
+        self.woken()
+        self.answer("codex", "late")
+        self.tick()
+        self.assertEqual((self.woken(), self.run_.log.entries[-1]["text"]), ([], "late"))
+        before = len(self.run_.log.entries)
+        self.run_.stop()
+        self.assertEqual(len(self.run_.log.entries), before)
+        self.run_.say("carry on")
+        self.tick()
+        self.assertEqual(self.woken(), SEATS)
+
+    def test_stopped_chair_cannot_restart_the_discussion(self):
+        self.start()
+        self.all_answer()
+        self.run_.stop()
+        self.answer("chair", "go", "continue")
+        self.tick()
+        self.assertEqual(self.where(), ("waiting", "stopped"))
+
+    def test_speaking_during_a_round_does_not_restart_it(self):
+        self.start()
+        self.run_.say("also consider cost")
+        self.assertEqual(self.run_.round, 1)
+        self.assertEqual(self.session.seat("codex").history()[0][-1]["text"], "also consider cost")
+
+    def test_next_skips_whoever_is_missing(self):
+        self.start()
+        self.answer("claude")
+        self.tick()
+        self.run_.next()
+        self.assertEqual(self.where(), ("discussing", "chair"))
+        self.assertEqual(sorted(self.driver.interrupts), ["agy", "codex"])
+        self.run_.next()
+        self.assertEqual((self.run_.round, self.where()), (2, ("discussing", "seats")))
+        self.run_.stop()
+        self.run_.next()
+        self.assertEqual(self.run_.round, 3)
+
+
+class Summaries(Case):
+    def last(self):
+        return [e for e in self.run_.log.entries if e["kind"] == "summary"][-1]
+
+    def test_during_the_blind_round(self):
+        self.start()
+        self.answer("claude", "secret idea")
+        self.tick()
+        self.woken()
+        self.run_.summarize()
+        self.tick()
+        self.assertEqual(self.woken(), ["chair"])
+        seat = self.session.seat("chair")
+        seat.mark_read(seat.unread()[1])
+        self.answer("chair", "so far: a topic", "summary")
+        self.tick()
+        entry = self.last()
+        self.assertEqual((entry["to"], entry["upto"], entry["hidden"]), ("human", 2, 1))
+        self.assertEqual(self.where(), ("discussing", "seats"))
+        self.assertNotIn("summary", [e["kind"] for e in self.session.seat("codex").history()[0]])
+
+    def test_shared_and_while_paused(self):
+        self.start()
+        self.run_.stop()
+        self.woken()
+        self.run_.summarize()
+        self.run_.summarize(share=True)
+        self.tick()
+        self.assertEqual(self.woken(), ["chair"])
+        self.answer("chair", "all of it", "summary")
+        self.tick()
+        self.assertEqual((self.last()["to"], self.where()), ("all", ("waiting", "stopped")))
+
+    def test_waits_for_the_chairs_current_turn(self):
+        self.start()
+        self.all_answer()
+        self.woken()
+        self.run_.summarize()
+        self.tick()
+        self.assertEqual(self.woken(), [])
+        self.answer("chair", "go on", "continue")
+        self.tick()
+        self.assertIn("chair", self.woken())
+        self.assertIn("asked for a summary", self.last_text["chair"])
+
+    def test_failure_does_not_pause_the_discussion(self):
+        self.start()
+        self.run_.summarize()
+        self.tick()
+        self.driver.states["chair"] = Status("error", "rate limit")
+        self.tick()
+        self.assertEqual(self.run_.log.entries[-1]["text"],
+                         "no summary: the chair hit an error: rate limit")
+        self.assertEqual(self.where(), ("discussing", "seats"))
+        self.assertIsNone(self.run_.summary)
+
+
+class Prompts(Case):
+    def test_every_command_offered_works(self):
+        self.to_vote()  # so there is a proposal to vote on
+        cli = Path(__file__).resolve().parents[1] / "bin"
+        env = {**os.environ, "PATH": f"{cli}:{os.environ['PATH']}"}
+        seen = []
+        for name, prompt in [("codex", self.run_._round_prompt), ("chair", self.run_._decide_prompt),
+                             ("chair", self.run_._summary_prompt)]:
+            text = prompt(name)
+            self.run_.proposal["result"] = "dropped"
+            text += self.run_._round_prompt("codex") if name == "codex" else ""
+            for command in re.findall(
+                    r"^(?:[^\n]*: )?(brainstorm [^\n<]*(?:<<'EOF'\n.*?^EOF)?)$", text, re.M | re.S):
+                done = subprocess.run(["bash", "-c", command], env=env, text=True,
+                                      capture_output=True)
+                self.assertEqual((done.returncode, done.stderr), (0, ""), command)
+                seen.append(command.split()[1])
+        self.assertEqual(seen, ["read", "vote", "read", "post", "post",
+                                "read", "continue", "propose", "ask-human", "read", "summary"])
+        self.assertEqual([p["kind"] for _, p in self.run_.log.waiting("codex")],
+                         ["vote", "message", "pass"])
+
+
+class Settings(Case):
+    def load(self, text):
+        path = Path(os.environ["BRAINSTORM_HOME"]) / "config.toml"
+        path.write_text(text)
+        with mock.patch.dict(os.environ, {"BRAINSTORM_CONFIG": str(path)}):
+            return config.load()
+
+    def test_shipped(self):
+        c = self.load("")
+        self.assertEqual([c.chair.name, *(s.name for s in c.seats)],
+                         ["chair", "claude", "codex", "agy", "opencode"])
+        self.assertEqual({s.effort for s in (c.chair, *c.seats)}, {"high"})
+        self.assertEqual(c.seats[-1].model, "openrouter/qwen/qwen4-35b-a3b")
+
+    def test_own(self):
+        c = self.load('max_rounds = 2\n[[seat]]\nname = "x"\nargv = ["x"]')
+        self.assertEqual((c.max_rounds, c.seats[0].effort), (2, "high"))
+        self.assertEqual([s.name for s in c.pick(["x", "x"])], ["x"])
+        for bad in ('[api]\nlisten = "0.0.0.0:7788"', "max_rounds = 0", "turn_timeout = true",
+                    '[[seat]]\nname = "chair"\nargv = ["x"]', '[[seat]]\nname = "x"', "x = "):
+            with self.assertRaises(BoardError, msg=bad):
+                self.load(bad)
+        with self.assertRaises(BoardError):
+            c.pick(["nope"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,4 +1,4 @@
-"""The commands models run from their own shell."""
+"""The brainstorm command. Models run all of it but `server`, from their own shell."""
 
 import argparse
 import json
@@ -19,7 +19,7 @@ def find_session(session_id):
         inside = None
     if inside and inside.parts:
         return Session.open(inside.parts[0])
-    active = [s for s in Session.all() if not s.finished]
+    active = [s for s in Session.all() if s.running]
     if len(active) == 1:
         return active[0]
     if not active:
@@ -32,9 +32,15 @@ def render(entry, session):
     sender = entry["from"]
     if sender == HUMAN:
         sender = f"{session.info['human']} (the human)"
-    text = entry["text"] or "(no comment)"
-    if entry["kind"] == "pass":
-        text = f"[passes] {text}"
+    tag = {
+        "pass": "passes",
+        "vote": f"votes {entry.get('vote')} on P{entry.get('proposal')}",
+        "propose": f"proposes P{entry.get('proposal')} as the conclusion",
+        "continue": "next round",
+        "ask": "asks the human",
+        "summary": "summary",
+    }.get(entry["kind"])
+    text = " ".join(filter(None, [tag and f"[{tag}]", entry["text"]]))
     # Indented so that no message can fake another one's header.
     body = "\n".join(f"    {line}" for line in text.splitlines())
     return f"#{entry['seq']} {sender}:\n{body}\n"
@@ -49,58 +55,91 @@ def cmd_read(args):
     elif not entries:
         print("Nothing new on the board.")
     else:
-        if session.info["topic"]:
-            print(f"Topic: {session.info['topic']}\n")
         for entry in entries:
             print(render(entry, session))
-        print(f"You are {seat.name}. To reply:\n"
-              f"brainstorm post --session {session.id} --as {seat.name} <<'EOF'\n"
-              "your message\nEOF")
     # Only once it is out: a read that failed to print must not lose messages.
     sys.stdout.flush()
     seat.mark_read(last)
 
 
+def message(args):
+    if args.text:
+        return " ".join(args.text)
+    if args.file:
+        return Path(args.file).read_text(encoding="utf-8")
+    if args.kind == "pass":
+        return ""
+    if sys.stdin.isatty():
+        raise BoardError("no text: give it as an argument, with --file, or on stdin")
+    return sys.stdin.read()
+
+
 def cmd_post(args):
     seat = find_session(args.session).seat(args.seat)
-    if args.text:
-        text = " ".join(args.text)
-    elif args.file:
-        text = Path(args.file).read_text(encoding="utf-8")
-    elif args.kind == "pass":
-        text = ""
-    elif sys.stdin.isatty():
-        raise BoardError("no message: give it as an argument, with --file, or on stdin")
+    if args.kind == "vote":
+        seat.vote(args.choice, message(args))
     else:
-        text = sys.stdin.read()
-    seat.post(text, args.kind)
-    print("Passed." if args.kind == "pass" else "Posted.")
+        seat.post(message(args), args.kind)
+    print("Posted. End your turn now; you'll be woken when there is more.")
+
+
+def cmd_server(args):
+    from .server import serve
+    serve(fake=args.fake)
 
 
 def build_parser():
     parser = argparse.ArgumentParser(prog="brainstorm", description=__doc__)
-    commands = parser.add_subparsers(dest="command", required=True)
+    commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
 
     seat = argparse.ArgumentParser(add_help=False)
     seat.add_argument("--as", dest="seat", required=True, metavar="SEAT", help="your seat's name")
     seat.add_argument("--session", metavar="ID", help="default: the one that is running")
+
+    text = argparse.ArgumentParser(add_help=False)
+    text.add_argument("text", nargs="*", help="the text (default: stdin)")
+    text.add_argument("--file", help="read the text from a file")
 
     read = commands.add_parser("read", parents=[seat], help="show what's new on the board")
     read.add_argument("--all", action="store_true", help="the whole discussion, your posts too")
     read.add_argument("--json", action="store_true")
     read.set_defaults(run=cmd_read)
 
-    post = commands.add_parser("post", parents=[seat], help="post to the board")
-    post.add_argument("text", nargs="*", help="the message (default: stdin)")
-    post.add_argument("--file", help="read the message from a file")
+    post = commands.add_parser("post", parents=[seat, text], help="post to the board")
     post.add_argument("--pass", dest="kind", action="store_const", const="pass",
                       default="message", help="nothing to add this round")
     post.set_defaults(run=cmd_post)
+
+    vote = commands.add_parser("vote", parents=[seat], help="vote on the proposal, with a reason")
+    vote.add_argument("choice", choices=["yes", "no"])
+    vote.add_argument("text", nargs="*", help="the reason (default: stdin)")
+    vote.add_argument("--file", help="read the reason from a file")
+    vote.set_defaults(run=cmd_post, kind="vote")
+
+    for name, kind, about in [
+        ("continue", "continue", "chair: start another round, with what to focus on"),
+        ("propose", "propose", "chair: put a conclusion to the vote"),
+        ("ask-human", "ask", "chair: pause and ask the human"),
+        ("summary", "summary", "chair: answer a request for a summary"),
+    ]:
+        command = commands.add_parser(name, parents=[seat, text], help=about)
+        command.set_defaults(run=cmd_post, kind=kind)
+
+    server = commands.add_parser("server", help="run the board's server")
+    server.add_argument("--fake", action="store_true",
+                        help="scripted seats instead of models, to try the API")
+    server.set_defaults(run=cmd_server)
     return parser
 
 
 def main(argv=None):
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args, rest = parser.parse_known_args(argv)
+    if rest:
+        # argparse gives up on words that follow an option: vote yes --as codex "why"
+        if "text" not in args or any(word.startswith("-") for word in rest):
+            parser.error(f"unrecognized arguments: {' '.join(rest)}")
+        args.text += rest
     try:
         args.run(args)
     except (BoardError, OSError, UnicodeError) as e:

@@ -2,13 +2,13 @@
 
 Several models and you, discussing a topic on one board in Herdr.
 
-**Status:** step 1 of 5. Only the storage and the commands models use exist; there is nothing to launch yet.
+**Status:** step 2 of 5. The server runs whole discussions, but only with scripted seats. Real models come in step 3.
 
 1. **Log, seat files, `read` and `post`** (done)
-2. Server: rounds, votes, `/summarize`, HTTP API
+2. **Server: rounds, votes, `/summarize`, HTTP API** (done)
 3. Launch in Herdr tabs, using `config.toml` (model and effort per seat)
 4. Terminal board, using only the API
-5. Final file, export, resume
+5. Finish, final file, export, resume
 
 ## Seat commands
 
@@ -18,9 +18,38 @@ brainstorm post --as codex <<'EOF'     # or: post --as codex "text", --file F
 your message
 EOF
 brainstorm post --as codex --pass      # nothing to add this round
+brainstorm vote yes --as codex "why"   # on the proposal last read
 ```
 
+The chair has `continue`, `propose`, `ask-human` and `summary` instead of `post` and `vote`.
+
 Add `--session ID` when several brainstorms are running.
+
+## Server
+
+```sh
+brainstorm/setup.sh                       # once
+brainstorm/bin/brainstorm server --fake   # scripted seats, no model calls
+```
+
+It prints its address; `/docs` there describes the API. Requests need the token from `~/.local/share/brainstorm/token`:
+
+```sh
+api=http://127.0.0.1:7788/api/v1
+auth="Authorization: Bearer $(cat ~/.local/share/brainstorm/token)"
+curl -H "$auth" --json '{"folder": "'$PWD'", "topic": "How should we cache X?"}' $api/sessions
+curl -H "$auth" -N $api/sessions/ID/events          # follow it live
+curl -H "$auth" --json '{"text": "hello"}' $api/sessions/ID/messages
+curl -H "$auth" -X POST $api/sessions/ID/stop       # or next, or summarize
+```
+
+- **stop** interrupts every model; nobody is woken until you speak.
+- **next** stops waiting: it ends the current round, or starts another one.
+- **summarize** asks the chair for a summary only you see. `{"share": true}` sends it to the models too.
+
+A session pauses and waits for you with one of these reasons: `topic`, `concluded`, `question`, `round_limit`, `stopped` or `error`.
+
+Your own settings go in `~/.config/brainstorm/config.toml`. Anything set there replaces the same setting in `config.toml` here; if you list any `[[seat]]`, list them all.
 
 ## How it's stored
 

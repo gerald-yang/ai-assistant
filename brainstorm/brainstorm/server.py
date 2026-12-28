@@ -1,0 +1,292 @@
+"""The board's server: runs the sessions and offers them over HTTP.
+
+Clients act as the person. Models never use this; they post through files.
+"""
+
+import asyncio
+import contextlib
+import fcntl
+import getpass
+import json
+import os
+import secrets
+import socket
+import sys
+import traceback
+from pathlib import Path
+
+from . import config
+from .store import BoardError, NotFound, Session, home, write_atomic
+
+TICK = 0.25  # seconds
+KEEP_ALIVE = 15
+VENV_PYTHON = Path("~/.local/share/brainstorm/venv/bin/python").expanduser()
+
+try:
+    import uvicorn
+    from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request
+    from fastapi.responses import JSONResponse, StreamingResponse
+    from pydantic import BaseModel
+except ImportError as e:
+    if VENV_PYTHON.exists() and Path(sys.prefix) != VENV_PYTHON.parents[1]:
+        os.execv(VENV_PYTHON, [str(VENV_PYTHON), *sys.argv])
+    raise BoardError(f"the server needs {e.name}; run brainstorm/setup.sh") from e
+
+from .engine import Run  # noqa: E402
+from .fake import FakeDriver  # noqa: E402
+
+
+class NewSession(BaseModel):
+    folder: str
+    topic: str = ""
+    seats: list[str] | None = None
+
+
+class NewMessage(BaseModel):
+    text: str
+
+
+class SummaryRequest(BaseModel):
+    share: bool = False
+
+
+class Live:
+    """A running session and the clients following it."""
+
+    def __init__(self, run, members):
+        self.run = run
+        self.members = {m.name: m for m in members}
+        self.changed = asyncio.Event()
+        self.last = None
+        self.closing = False
+
+    def snapshot(self):
+        snap = self.run.snapshot()
+        for seat in snap["seats"]:
+            member = self.members[seat["name"]]
+            seat.update(model=member.model, effort=member.effort)
+        return snap
+
+    def publish(self):
+        snap = self.snapshot()
+        if snap != self.last:
+            self.last = snap
+            self.changed.set()
+            self.changed = asyncio.Event()
+
+    def tick(self):
+        try:
+            self.run.tick()
+        except Exception:
+            # One broken session must not take the others down.
+            traceback.print_exc()
+            with contextlib.suppress(Exception):
+                self.run.fail("internal error; see the server's output")
+        self.publish()
+
+
+class Board:
+    def __init__(self, settings, driver):
+        self.settings = settings
+        self.driver = driver
+        self.live = {}
+
+    def create(self, new):
+        folder = Path(new.folder).expanduser()
+        if not folder.is_absolute() or not folder.is_dir():
+            raise BoardError(f"no folder {new.folder!r}; give its full path")
+        seats = self.settings.pick(new.seats)
+        members = [self.settings.chair, *seats]
+        session = Session.create([s.name for s in seats], folder, new.topic.strip(),
+                                 getpass.getuser(), self.settings.chair.name)
+        run = Run(session, self.driver(session, members),
+                  self.settings.max_rounds, self.settings.turn_timeout)
+        live = self.live[session.id] = Live(run, members)
+        if new.topic.strip():
+            run.say(new.topic)
+        live.publish()
+        return live
+
+    def get(self, session_id):
+        if live := self.live.get(session_id):
+            return live
+        Session.open(session_id)
+        raise BoardError(f"session {session_id} isn't running")
+
+    async def keep_ticking(self):
+        while True:
+            for live in list(self.live.values()):
+                live.tick()
+            await asyncio.sleep(TICK)
+
+    def end_streams(self):
+        for live in self.live.values():
+            live.closing = True
+            live.changed.set()
+
+    def close(self):
+        for live in self.live.values():
+            live.run.close()
+            if live.run.session.running:
+                live.run.session.update(state="suspended")
+
+
+def stored(session):
+    """What can be said about a session that isn't running."""
+    return {"id": session.id, **{k: session.info[k] for k in
+            ("topic", "folder", "human", "created", "state")}, "running": False}
+
+
+def create_app(board, token):
+    def authorize(authorization: str = Header("")):
+        if not secrets.compare_digest(authorization.encode(), f"Bearer {token}".encode()):
+            raise HTTPException(401, "wrong or missing token", {"WWW-Authenticate": "Bearer"})
+
+    @contextlib.asynccontextmanager
+    async def lifespan(app):
+        ticking = asyncio.create_task(board.keep_ticking())
+        yield
+        ticking.cancel()
+
+    app = FastAPI(title="brainstorm", version="1", lifespan=lifespan)
+
+    @app.exception_handler(BoardError)
+    async def refused(request: Request, error: BoardError):
+        return JSONResponse({"detail": str(error)}, 404 if isinstance(error, NotFound) else 409)
+
+    api = APIRouter(prefix="/api/v1", dependencies=[Depends(authorize)])
+
+    @api.post("/sessions", status_code=201)
+    async def create_session(new: NewSession):
+        return board.create(new).snapshot()
+
+    @api.get("/sessions")
+    async def list_sessions():
+        return [board.live[s.id].snapshot() if s.id in board.live else stored(s)
+                for s in Session.all()]
+
+    @api.get("/sessions/{session_id}")
+    async def get_session(session_id: str):
+        if session_id in board.live:
+            return board.live[session_id].snapshot()
+        return stored(Session.open(session_id))
+
+    @api.get("/sessions/{session_id}/messages")
+    async def get_messages(session_id: str, after: int = Query(0, ge=0)):
+        return Session.open(session_id).entries(after)
+
+    @api.post("/sessions/{session_id}/messages", status_code=201)
+    async def post_message(session_id: str, message: NewMessage):
+        live = board.get(session_id)
+        entry = live.run.say(message.text)
+        live.publish()
+        return entry
+
+    @api.post("/sessions/{session_id}/stop")
+    async def stop(session_id: str):
+        live = board.get(session_id)
+        live.run.stop()
+        live.publish()
+        return live.snapshot()
+
+    @api.post("/sessions/{session_id}/next")
+    async def next_round(session_id: str):
+        live = board.get(session_id)
+        live.run.next()
+        live.publish()
+        return live.snapshot()
+
+    @api.post("/sessions/{session_id}/summarize", status_code=202)
+    async def summarize(session_id: str, wanted: SummaryRequest | None = None):
+        live = board.get(session_id)
+        live.run.summarize(bool(wanted and wanted.share))
+        live.publish()
+        return live.snapshot()
+
+    @api.get("/sessions/{session_id}/events")
+    async def events(session_id: str, after: int = Query(0, ge=0),
+                     last_event_id: int | None = Header(None, ge=0)):
+        """Server-sent events: `entry` for each log entry, `status` when anything else changes."""
+        live = board.get(session_id)
+        start = after if last_event_id is None else last_event_id
+        return StreamingResponse(follow(live, start), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache"})
+
+    app.include_router(api)
+    return app
+
+
+async def follow(live, last):
+    sent = None
+    while not live.closing:
+        changed = live.changed  # before looking, so nothing slips in between
+        for entry in live.run.log.entries[last:]:
+            last = entry["seq"]
+            yield f"id: {last}\nevent: entry\ndata: {json.dumps(entry)}\n\n"
+        if (snap := live.snapshot()) != sent:
+            sent = snap
+            yield f"event: status\ndata: {json.dumps(snap)}\n\n"
+        try:
+            await asyncio.wait_for(changed.wait(), KEEP_ALIVE)
+        except TimeoutError:
+            yield ": still here\n\n"
+
+
+class Server(uvicorn.Server):
+    def __init__(self, board, app):
+        super().__init__(uvicorn.Config(app, log_level="warning", timeout_graceful_shutdown=2))
+        self.board = board
+
+    async def shutdown(self, sockets=None):
+        self.board.end_streams()  # they would never end by themselves
+        await super().shutdown(sockets)
+
+
+def load_token():
+    path = home() / "token"
+    if not path.exists():
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(secrets.token_urlsafe(32))
+    token = path.read_text().strip()
+    if not token:
+        raise BoardError(f"{path} is empty; delete it and start again")
+    return token
+
+
+def serve(fake=False):
+    if not fake:
+        raise BoardError("opening real models comes in the next step; "
+                         "`brainstorm server --fake` runs scripted ones")
+    settings = config.load()
+    home().mkdir(parents=True, exist_ok=True, mode=0o700)
+    with open(home() / "server.lock", "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise BoardError("the server is already running") from None
+        for session in Session.all():
+            if session.running:  # left behind by a server that crashed
+                session.update(state="suspended")
+
+        family = socket.AF_INET6 if ":" in settings.host else socket.AF_INET
+        with socket.socket(family) as sock:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                sock.bind((settings.host, settings.port))
+                sock.listen()  # a client may connect as soon as the address is out
+            except OSError as e:
+                raise BoardError(f"can't listen on {settings.host}:{settings.port}: "
+                                 f"{e.strerror}") from e
+            host = f"[{settings.host}]" if ":" in settings.host else settings.host
+            url = f"http://{host}:{sock.getsockname()[1]}"
+            board = Board(settings, FakeDriver)
+            server = Server(board, create_app(board, load_token()))
+            address = home() / "server.json"
+            write_atomic(address, json.dumps({"url": url, "pid": os.getpid()}) + "\n")
+            print(f"brainstorm server on {url} (API description: {url}/docs)", flush=True)
+            try:
+                server.run(sockets=[sock])
+            finally:
+                address.unlink(missing_ok=True)
+                board.close()
