@@ -703,6 +703,33 @@ class Resuming(Case):
         self.assertNotIn("no memory", self.last_text["codex"])
 
 
+class Roles(Case):
+    def brief(self, name, **roles):
+        """What a model is told the first time it's woken."""
+        self.run_.roles = roles
+        self.start()
+        if name == "chair":
+            self.all_answer()
+        self.woken()
+        return self.last_text[name]
+
+    def test_a_seat_is_told_its_role(self):
+        role = "Find what's wrong with it.\nUse {braces} and {human} as they are."
+        text = self.brief("codex", codex=role, claude="Dream.")
+        self.assertIn(f"\nYour role:\n{role}\n\n", text)
+        self.assertNotIn("Dream.", text)
+        for rule in ("reply with one post", "Only what you post is seen", "Don't change anything on this computer"):
+            self.assertIn(rule, text)
+
+    def test_a_role_can_be_left_out(self):
+        self.assertNotIn("Your role", self.brief("codex", codex=""))
+
+    def test_the_chair_has_its_own(self):
+        text = self.brief("chair", codex="Find what's wrong with it.")
+        self.assertIn("You moderate.", text)
+        self.assertNotIn("Your role", text)
+
+
 class Prompts(Case):
     def test_every_command_offered_works(self):
         self.to_vote()  # so there is a proposal to vote on
@@ -743,6 +770,19 @@ class Settings(Case):
                          ["chair", "claude", "codex", "agy"])
         self.assertEqual({s.effort for s in (c.chair, *c.seats)}, {"high"})
         self.assertEqual(c.seats[-1].model, "gemini-4-neon")
+
+    def test_roles(self):
+        shipped = self.load("")
+        self.assertIn("Say what you think and why.", shipped.role)
+        self.assertEqual({s.role for s in shipped.seats}, {shipped.role})
+        two = '[[seat]]\nname = "x"\nargv = ["x"]\n[[seat]]\nname = "y"\nargv = ["y"]\n'
+        self.assertEqual([s.role for s in self.load(two + 'role = """\nDoubt it.\n"""').seats],
+                         [shipped.role, "Doubt it."])
+        self.assertEqual([s.role for s in self.load('role = "Be brief."\n' + two + 'role = ""').seats],
+                         ["Be brief.", ""])
+        for bad in ("role = 1", two + "role = 1", '[chair]\nname = "chair"\nargv = ["x"]\nrole = "Lead."'):
+            with self.assertRaisesRegex(BoardError, "role", msg=bad):
+                self.load(bad)
 
     def test_own(self):
         c = self.load('max_rounds = 2\n[[seat]]\nname = "x"\nargv = ["x"]')

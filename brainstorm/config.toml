@@ -9,6 +9,15 @@ max_rounds   = 10
 turn_timeout = 600              # seconds
 output_dir   = "~/brainstorms"
 
+# The role of every seat, in your own words. A [[seat]] can have its own instead:
+#   role = "You are the skeptic: look for what could go wrong. Stay under 500 words."
+# How to use the board, and to change nothing unless asked, is told to them anyway.
+# After a change: `brainstorm server stop`. New brainstorms then have the new role.
+role = """
+Say what you think and why. Disagree when you do, build on what others said, don't repeat it. \
+Stay under 500 words.
+"""
+
 [api]
 # Only this computer's Tailscale address.
 # "127.0.0.1:8020" can be added, to have it on this computer while Tailscale is off.

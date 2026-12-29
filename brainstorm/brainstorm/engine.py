@@ -62,7 +62,7 @@ class Turn:
 
 class Run:
     def __init__(self, session, driver, max_rounds=6, turn_timeout=300, clock=time.monotonic,
-                 output_dir=None):
+                 output_dir=None, roles=None):
         self.session = session
         self.driver = driver
         self.max_rounds = max_rounds
@@ -71,6 +71,7 @@ class Run:
         self.seats = session.info["seats"]
         self.chair = session.info["chair"]
         self.output_dir = output_dir
+        self.roles = roles or {}  # what each seat is told about its part
         self.log = LogWriter(session)
 
         self.state = "waiting"
@@ -460,8 +461,10 @@ class Run:
         if name not in self.briefed and not (name in self.known and self.driver.attached(name)):
             brief = prompts.CHAIR if name == self.chair else prompts.SEAT
             others = [n for n in self.seats if n != name]
+            role = self.roles.get(name)
             text = brief.format(name=name, others=", ".join(others) or "none", chair=self.chair,
                                 human=self.session.info["human"],
+                                role=prompts.ROLE.format(role=role) if role else "",
                                 folder=self.session.info["folder"]) + "\n" + (
                 self._fill(prompts.CATCH_UP, name) if self.resumed else "") + text
             self.known.add(name)

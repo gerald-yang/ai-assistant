@@ -162,7 +162,8 @@ class Board:
         was = session.info.get("models", {}).get(name, {})
         # Older sessions don't say how it was started; most seats are named after their CLI.
         return config.Member(name, tuple(was.get("argv") or [name]), was.get("effort") or config.DEFAULT_EFFORT,
-                             was.get("model"), tuple(was.get("effort_args", ())))
+                             was.get("model"), tuple(was.get("effort_args", ())),
+                             was.get("role", self.settings.role))
 
     def run(self, session, members, space, resume=False):
         driver = None
@@ -171,14 +172,14 @@ class Board:
                 launch.check(member)
             driver = self.driver(session, members, space, resume)
             run = Run(session, driver, self.settings.max_rounds, self.settings.turn_timeout,
-                      output_dir=self.settings.output_dir)
+                      output_dir=self.settings.output_dir, roles={m.name: m.role for m in members})
         except Exception:
             if driver:
                 driver.close()
             session.update(state="suspended")
             raise
         session.update(models={m.name: {"model": m.model, "effort": launch.effort(m), "argv": list(m.argv),
-                                        "effort_args": list(m.effort_args)} for m in members})
+                                        "effort_args": list(m.effort_args), "role": m.role} for m in members})
         live = self.live[session.id] = Live(run, members)
         return live
 

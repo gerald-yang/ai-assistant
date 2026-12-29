@@ -191,7 +191,8 @@ class Server(unittest.TestCase):
         seat = '[[seat]]\nname = "{}"\nargv = {}\nmodel = "m/{}"\neffort = "low"\n'
         kept = base + seat.format("codex", '["codex"]', "a")
         config.write_text(kept + seat.format("opencode", '["opencode"]', "b")
-                          + seat.format("mine", '["mycli", "--fast"]', "c") + 'effort_args = ["--think", "{effort}"]\n')
+                          + seat.format("mine", '["mycli", "--fast"]', "c")
+                          + 'effort_args = ["--think", "{effort}"]\nrole = "Doubt it."\n')
         self.stop()
         self.start()
         path = f"/sessions/{self.new(topic='hello')['id']}"
@@ -202,7 +203,7 @@ class Server(unittest.TestCase):
             config.write_text(kept)
             info = json.loads(stored.read_text())
             self.assertEqual(info["models"]["mine"], {"model": "m/c", "effort": "low", "argv": ["mycli", "--fast"],
-                                                      "effort_args": ["--think", "{effort}"]})
+                                                      "effort_args": ["--think", "{effort}"], "role": "Doubt it."})
             if old:  # sessions didn't always say how a seat is started
                 info["models"] = {n: {"model": m["model"], "effort": m["effort"]} for n, m in info["models"].items()}
                 stored.write_text(json.dumps(info))

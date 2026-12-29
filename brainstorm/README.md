@@ -118,6 +118,17 @@ A session pauses and waits for you with one of these reasons: `topic`, `conclude
 
 Your own settings go in `~/.config/brainstorm/config.toml`. Anything set there replaces the same setting in `config.toml` here; if you list any `[[seat]]`, list them all.
 
+`role` says what part the seats play in the discussion. The one at the top is for all of them; a `role` in a `[[seat]]` replaces it for that model:
+
+```toml
+[[seat]]
+name = "codex"
+argv = ["codex"]
+role = "You are the skeptic: look for what could go wrong, and say what would convince you. Stay under 500 words."
+```
+
+A model is told its role once, when it's first woken. So after a change, restart the server; new brainstorms have the new role, and in a resumed one only models that had to start again. How to use the board, and to change nothing on the computer unless you ask, is told to every model whatever its role. The chair always moderates.
+
 ## Models
 
 A session opens a Herdr space with a tab for the chair and one for the seats, without taking you away from what you're looking at. `{"space": "sp…"}` puts the tabs in an existing space instead, and `{"seats": ["codex", "agy"]}` picks seats.

@@ -22,6 +22,7 @@ class Member:
     effort: str = DEFAULT_EFFORT
     model: str | None = None
     effort_args: tuple = ()
+    role: str = ""  # the chair's isn't a setting
 
 
 @dataclass(frozen=True)
@@ -33,6 +34,7 @@ class Config:
     listen: tuple  # of (host, port); the host can be "tailscale"
     sign_in: str  # who has to: see SIGN_IN
     output_dir: Path
+    role: str  # of the seats that don't have their own
 
     def pick(self, names):
         """The seats with these names, or all of them for None."""
@@ -76,7 +78,10 @@ def _config(data):
     sign_in = data["api"].get("sign_in", "always")
     if sign_in not in SIGN_IN:
         raise ValueError(f"api.sign_in must be one of {', '.join(SIGN_IN)}")
-    chair, seats = _member(data["chair"]), tuple(_member(s) for s in data["seat"])
+    if "role" in data["chair"]:
+        raise ValueError("the chair can't have a role: it moderates")
+    role = _role(data)
+    chair, seats = _member(data["chair"]), tuple(_member({"role": role} | s) for s in data["seat"])
     names = [chair.name, *(s.name for s in seats)]
     if len(set(names)) != len(names) or RESERVED.intersection(names):
         raise ValueError(f"names must be unique and not {', '.join(sorted(RESERVED))}")
@@ -89,7 +94,13 @@ def _config(data):
     output_dir = Path(data["output_dir"]).expanduser()
     if not output_dir.is_absolute():
         raise ValueError("output_dir must be a full path, or start with ~")
-    return Config(chair, seats, data["max_rounds"], data["turn_timeout"], listen, sign_in, output_dir)
+    return Config(chair, seats, data["max_rounds"], data["turn_timeout"], listen, sign_in, output_dir, role)
+
+
+def _role(data):
+    if not isinstance(data["role"], str):
+        raise ValueError("role must be text" + (f" for {data['name']}" if "name" in data else ""))
+    return data["role"].strip()
 
 
 def _address(text):
@@ -104,7 +115,7 @@ def _address(text):
 
 
 def _member(data):
-    if unknown := data.keys() - {"name", "argv", "effort", "model", "effort_args"}:
+    if unknown := data.keys() - {"name", "argv", "effort", "model", "effort_args", "role"}:
         raise ValueError(f"unknown setting {sorted(unknown)[0]!r} for {data.get('name')}")
     argv = data["argv"]
     if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv):
@@ -113,7 +124,8 @@ def _member(data):
     if not isinstance(effort_args, list) or not all(isinstance(a, str) for a in effort_args):
         raise ValueError(f"effort_args of {data['name']} must be a list of strings")
     member = Member(check_name(data["name"], "seat name"), tuple(argv),
-                    data.get("effort", DEFAULT_EFFORT), data.get("model"), tuple(effort_args))
+                    data.get("effort", DEFAULT_EFFORT), data.get("model"), tuple(effort_args),
+                    _role(data) if "role" in data else "")
     if not isinstance(member.effort, str) or not isinstance(member.model, str | None):
         raise ValueError(f"effort and model of {member.name} must be text")
     return member
