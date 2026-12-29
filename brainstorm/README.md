@@ -17,7 +17,7 @@ This tab is now called "chat board". Beside it open a tab "chair", and a tab "se
 | `/stop`, or Esc twice | Stop everyone; nobody goes on until you speak |
 | `/next` | Don't wait any longer: end this round, or start another |
 | `/chair Do this` | Wake only the chair, for instance to make the changes you agreed on. It reports back, and nobody else is woken until you speak; what you say to everyone meanwhile is discussed after the report. Not during a round: wait for its end, or `/stop` first. For a summary so far, ask for one here; the other models see the report, so have it put into a file if they shouldn't read it |
-| `/done` | Finish. The chair writes a summary, and it goes into a file above the whole discussion. `/done nosummary` skips the summary |
+| `/finish` | End the brainstorm. The chair writes a summary, and it goes into a file above the whole discussion. `/finish nosummary` skips the summary |
 | `/round 3` | Go to the start of round 3. `/round list` shows them all, and goes back to the end |
 | `/role codex Doubt everything` | Give one model a role for this brainstorm, before the first topic or later. It counts from the model's next turn. `/role codex default` goes back to the config's, and `/role` shows them all |
 | `/rename New title` | Change the title, for instance when the first message was long. The discussion isn't affected |
@@ -29,7 +29,7 @@ This tab is now called "chat board". Beside it open a tab "chair", and a tab "se
 
 `brainstorm --session ID` comes back to a session, also after its server stopped. Models whose tabs are still open carry on with what they remember; the others start again and read the discussion first. A seat that has left the config since comes back as it was. A finished session can only be read.
 
-`/done` writes to `output_dir` in the config, `~/brainstorms` unless you change it, and closes the models' tabs. The discussion in the file is copied from the log, not written by a model.
+`/finish` writes to `output_dir` in the config, `~/brainstorms` unless you change it, and closes the models' tabs. The discussion in the file is copied from the log, not written by a model.
 
 ## Managing sessions
 
@@ -39,8 +39,8 @@ brainstorm rename ID Title   # change a session's title
 brainstorm kill ID           # end a running session, or remove one that isn't running
 ```
 
-- **A running session:** its models stop and their tabs close. No summary or file is written, unlike with `/done`. The chat is kept, and `brainstorm --session ID` still resumes it, with models that start again and read it first.
-- **A stopped, killed or finished one:** it is removed for good, with its chat and any tabs still open. A file that `/done` saved stays. If the chat isn't in a saved file, `kill` asks first; `--yes` skips that.
+- **A running session:** its models stop and their tabs close. No summary or file is written, unlike with `/finish`. The chat is kept, and `brainstorm --session ID` still resumes it, with models that start again and read it first.
+- **A stopped, killed or finished one:** it is removed for good, with its chat and any tabs still open. A file that `/finish` saved stays. If the chat isn't in a saved file, `kill` asks first; `--yes` skips that.
 
 `kill` takes several IDs. These commands refuse to run from a model's tab.
 
@@ -53,7 +53,7 @@ brainstorm web --link        # to sign in a device that has to
 
 This opens the board in your browser, and shows the address and a QR code for your phone or another computer on your Tailscale network. It can do what the terminal board does: start, follow, resume and finish a brainstorm, and take part in it. Both can be open on the same session.
 
-- Enter sends and Shift+Enter starts a new line; on a phone Enter starts a new line and the button sends. The terminal board's commands, like `/done nosummary`, work in the message box too.
+- Enter sends and Shift+Enter starts a new line; on a phone Enter starts a new line and the button sends. The terminal board's commands, like `/finish nosummary`, work in the message box too.
 - Click or tap the title to change it.
 - "Roles…" shows each model's role in a box to change it. It's in the form for a new brainstorm too, for the first round.
 - The rounds are listed on the right, if the window is wide enough. Click one to go to it. On a phone, send `/round list` and tap one.
@@ -152,7 +152,7 @@ They are told not to change anything unless you ask them to, but nothing enforce
 
 Signing in to a CLI can't be skipped: do that once in a terminal. What the models post goes to every seated provider.
 
-Stopping the server leaves the tabs open, so the session can be resumed. `/done` closes them.
+Stopping the server leaves the tabs open, so the session can be resumed. `/finish` closes them.
 
 ## How it's stored
 

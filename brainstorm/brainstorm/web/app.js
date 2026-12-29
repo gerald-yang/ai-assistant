@@ -27,14 +27,14 @@ const HINTS = {
 const COMMANDS = {
   "/stop": ["/stop"],
   "/next": ["/next"],
-  "/done": ["/finish", { summary: true }],
-  "/done nosummary": ["/finish", { summary: false }],
+  "/finish": ["/finish", { summary: true }],
+  "/finish nosummary": ["/finish", { summary: false }],
 };
 const HELP = {
   "/stop": "stop everyone; nobody goes on until you speak",
   "/next": "don't wait any longer: end this round, or start another",
   "/chair": "/chair Do this: only the chair is woken, for instance to make the changes you agreed on",
-  "/done": "finish: the chair's summary and the whole chat go into a file; /done nosummary skips the summary",
+  "/finish": "end the brainstorm: the chair's summary and the whole chat go into a file; /finish nosummary skips the summary",
   "/round": "/round 3 goes to the start of round 3; /round list shows them all",
   "/role": "/role codex Doubt everything: codex's role from its next turn on; /role codex default undoes it; "
     + "/role shows all roles",

@@ -269,7 +269,7 @@ try {
   await page(`window.before = document.querySelectorAll(".entry").length`);
   await send("Input.insertText", { text: "/help" });
   await key("Enter");
-  await check("/help lists the commands", `document.querySelector(".help").innerText.includes("/done nosummary")
+  await check("/help lists the commands", `document.querySelector(".help").innerText.includes("/finish nosummary")
     && document.querySelectorAll(".help dt").length === 8 && ${atEnd}
     && document.getElementById("message").value === "" && ${text("trouble")} === ""`);
   await shot("help");

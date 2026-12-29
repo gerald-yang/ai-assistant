@@ -37,8 +37,8 @@ COMMANDS = {
     "/stop": "stop everyone; nobody goes on until you speak",
     "/next": "don't wait any longer: end this round, or start another",
     "/chair": "/chair Do this: only the chair is woken, for instance to make the changes you agreed on",
-    "/done": "finish: the chair's summary and the whole chat go into a file; "
-             "/done nosummary skips the summary",
+    "/finish": "end the brainstorm: the chair's summary and the whole chat go into a file; "
+             "/finish nosummary skips the summary",
     "/round": "/round 3 goes to the start of round 3; /round list shows them all",
     "/role": "/role codex Doubt everything: codex's role from its next turn on; /role codex default undoes it; "
              "/role shows all roles",
@@ -46,13 +46,13 @@ COMMANDS = {
     "/help": "this list",
     "/exit": "close the board; the discussion carries on",
 }
-OPTIONS = {"/done": "nosummary"}
+OPTIONS = {"/finish": "nosummary"}
 TAKE_MORE = {"/chair", "/round", "/role", "/rename", *OPTIONS}
 WAITING = {
     "topic": "Type a topic to start.",
-    "concluded": "Everyone who voted agrees. Say what to discuss next, or /done.",
+    "concluded": "Everyone who voted agrees. Say what to discuss next, or /finish.",
     "question": "The chair has a question for you. Your answer resumes the discussion.",
-    "reported": "The chair has reported back. Say what to discuss next, /chair for more, or /done.",
+    "reported": "The chair has reported back. Say what to discuss next, /chair for more, or /finish.",
     "round_limit": "That was the last round. Say something, or /next for more rounds.",
     "stopped": "Stopped. Say something, or /next to go on.",
     "error": "Paused because of a problem. Say something, or /next to try again.",
@@ -421,7 +421,7 @@ class Board(App):
             self.tell(lines)
         elif word == "/exit":
             self.exit()
-        elif word == "/done":
+        elif word == "/finish":
             self.send("/finish", {"summary": not rest})
         else:
             self.send(word)

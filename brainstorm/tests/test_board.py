@@ -137,7 +137,7 @@ class BoardTest(unittest.IsolatedAsyncioTestCase):
             ("/stop", None)])
 
     async def test_mistyped_commands_are_not_sent(self):
-        for text in ("/stopp", "/stop now", "/done now", "/summarize"):
+        for text in ("/stopp", "/stop now", "/finish now", "/summarize"):
             self.app.query_one(board.Prompt).clear()
             await self.type(text)
             self.assertEqual(self.app.query_one(board.Prompt).text, text)
@@ -182,20 +182,20 @@ class BoardTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((self.typed(), self.listed()), ("", None))
         await self.pilot.press("/", "up")  # round the end
         self.assertEqual(self.listed()[1], "/exit")
-        await self.pilot.press("down", "d", "tab")
-        self.assertEqual(self.typed(), "/done ")
-        self.assertEqual(self.listed(), (["/done"], "/done"))  # it still says how it's used
+        await self.pilot.press("down", "f", "tab")
+        self.assertEqual(self.typed(), "/finish ")
+        self.assertEqual(self.listed(), (["/finish"], "/finish"))  # it still says how it's used
         await self.pilot.press(*"nosummary", "enter")
         await self.until(lambda: self.client.calls[1:] == [("/finish", {"summary": False})])
 
     async def test_a_command_that_can_take_more_is_only_filled_in(self):
-        for keys, filled in (("/d", "/done "), ("/c", "/chair "), ("/rou", "/round "), ("/rol", "/role "), ("/re", "/rename ")):
+        for keys, filled in (("/f", "/finish "), ("/c", "/chair "), ("/rou", "/round "), ("/rol", "/role "), ("/re", "/rename ")):
             await self.pilot.press(*(k if k != "/" else "slash" for k in keys), "enter")
             await self.pilot.pause(0.05)
             self.assertEqual(self.typed(), filled)
             self.app.query_one(board.Prompt).clear()
         self.assertEqual(self.client.calls, [])
-        await self.pilot.press("/", "d", "enter", "enter")
+        await self.pilot.press("/", "f", "enter", "enter")
         await self.until(lambda: self.client.calls == [("/finish", {"summary": True})])
 
     async def test_escape_closes_the_list_and_stops_nobody(self):
@@ -475,8 +475,8 @@ class BoardTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("brainstorm --session s1", self.text("#hint"))
 
     async def test_done(self):
-        await self.type("/done")
-        await self.type("/done nosummary")
+        await self.type("/finish")
+        await self.type("/finish nosummary")
         await self.until(lambda: len(self.client.calls) == 2)
         self.assertCountEqual(self.client.calls, [("/finish", {"summary": True}),
                                                   ("/finish", {"summary": False})])
