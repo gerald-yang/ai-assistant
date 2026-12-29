@@ -28,7 +28,8 @@ try:
     from textual.containers import VerticalScroll
     from textual.drivers.linux_driver import LinuxDriver
     from textual.message import Message
-    from textual.widgets import Markdown, Static, TextArea
+    from textual.widgets import Markdown, OptionList, Static, TextArea
+    from textual.widgets.option_list import Option
 except ImportError as e:
     venv.enter(e)
 
@@ -45,6 +46,7 @@ COMMANDS = {
     "/exit": "close the board; the discussion carries on",
 }
 OPTIONS = {"/summarize": "share", "/done": "nosummary"}
+TAKE_MORE = {"/chair", "/round", "/rename", *OPTIONS}
 WAITING = {
     "topic": "Type a topic to start.",
     "concluded": "Everyone who voted agrees. Say what to discuss next, or /done.",
@@ -67,6 +69,31 @@ def markdown(text):
     return re.sub(r"(?<=\S)\n(?=\S)", "  \n", text)
 
 
+class Commands(OptionList):
+    """The commands that what's in the box could become."""
+
+    can_focus = False
+    text = ""
+
+    def offer(self, text):
+        if text == self.text:
+            return
+        self.text = text
+        found = []
+        if re.fullmatch(r"/[a-z]*", text):
+            found = [name for name in COMMANDS if name.startswith(text)]
+        elif text.endswith(" ") and text[:-1] in TAKE_MORE:
+            found = [text[:-1]]  # how to go on
+        self.set_options(Option(Text.assemble((f"{name:<12}", "bold"), COMMANDS[name]), name) for name in found)
+        self.highlighted = 0 if found else None
+        self.display = bool(found)
+        self.set_class(len(found) == 1, "one")
+
+    @property
+    def picked(self):
+        return self.highlighted_option.id if self.display and self.highlighted_option else None
+
+
 class Prompt(TextArea):
     BINDINGS = [Binding("shift+enter,ctrl+j,alt+enter", "newline", "New line", show=False)]
 
@@ -78,11 +105,31 @@ class Prompt(TextArea):
     def action_newline(self):
         self.insert("\n")
 
+    def take(self, command, run=True):
+        """Take a command from the list. One that can have more after it is only filled in."""
+        if command in TAKE_MORE or not run:
+            self.load_text(command + " " * (command in TAKE_MORE))
+            self.move_cursor(self.document.end)
+        else:
+            self.post_message(self.Submitted(command))
+
     async def _on_key(self, event):
-        if event.key == "enter":
+        menu = self.app.query_one(Commands)
+        menu.offer(self.text)  # the last key may not have got there yet
+        if event.key == "enter" or menu.picked and event.key in ("up", "down", "tab"):
             event.stop()
             event.prevent_default()
-            self.post_message(self.Submitted(self.text))
+        if event.key == "enter":
+            if menu.picked and menu.picked != self.text.strip():
+                self.take(menu.picked)
+            else:
+                self.post_message(self.Submitted(self.text))
+        elif menu.picked and event.key == "tab":
+            self.take(menu.picked, run=False)
+        elif menu.picked and event.key == "up":
+            menu.action_cursor_up()
+        elif menu.picked and event.key == "down":
+            menu.action_cursor_down()
         elif event.key not in ("shift+enter", "ctrl+j", "alt+enter"):
             await super()._on_key(event)
 
@@ -105,6 +152,10 @@ class Board(App):
     #log { padding: 0 1; }
     #seats { height: auto; padding: 0 1; background: $panel; }
     #hint { height: auto; padding: 0 1; color: $text-muted; }
+    #commands { display: none; height: auto; max-height: 40%; padding: 0; border: none; background: $panel;
+                text-wrap: nowrap; text-overflow: ellipsis; scrollbar-size-vertical: 1; }
+    #commands.one { text-wrap: wrap; }
+    #commands > .option-list--option { padding: 0 1; }
     #prompt { height: auto; min-height: 3; max-height: 10; }
     .who { margin-top: 1; }
     .plain { padding-left: 2; }
@@ -136,7 +187,8 @@ class Board(App):
         yield VerticalScroll(id="log")
         yield Static(id="seats")
         yield Static(id="hint")
-        yield Prompt(id="prompt", placeholder="Message, or /help", highlight_cursor_line=False)
+        yield Commands(id="commands")
+        yield Prompt(id="prompt", placeholder="Message, or / for commands", highlight_cursor_line=False)
 
     def on_mount(self):
         self.log_view = self.query_one("#log")
@@ -305,6 +357,12 @@ class Board(App):
 
     # From the person
 
+    def on_text_area_changed(self, message):
+        self.query_one(Commands).offer(message.text_area.text)
+
+    def on_option_list_option_selected(self, message):  # by a click
+        self.query_one(Prompt).take(message.option_id)
+
     def on_prompt_submitted(self, message):
         text = message.text.strip()
         if not text:
@@ -398,6 +456,10 @@ class Board(App):
             prompt.insert(draft)  # don't lose what they wrote
 
     def action_escape(self):
+        menu = self.query_one(Commands)
+        if menu.display:
+            menu.display = False
+            return
         busy = self.session.get("state") in ("discussing", "finishing") or self.session.get("summary_pending")
         if not busy:
             return

@@ -146,6 +146,92 @@ class BoardTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.app.query_one(board.Prompt).text, text)
         self.assertEqual(self.client.calls, [])
 
+    def listed(self):
+        """The commands on offer, and the one Enter would take."""
+        menu = self.app.query_one(board.Commands)
+        if not menu.display:
+            return None
+        return [o.id for o in menu.options], menu.highlighted_option.id
+
+    def typed(self):
+        return self.app.query_one(board.Prompt).text
+
+    async def test_a_slash_lists_the_commands(self):
+        self.assertIsNone(self.listed())
+        await self.pilot.press("/")
+        await self.until(self.listed)
+        self.assertEqual(self.listed(), (list(board.COMMANDS), "/stop"))
+        # All of them fit, each on a line, above the box.
+        menu, prompt = self.app.query_one(board.Commands), self.app.query_one(board.Prompt)
+        self.assertEqual(menu.region.height, len(board.COMMANDS))
+        self.assertLessEqual(menu.region.bottom, prompt.region.y)
+        await self.pilot.press("r")
+        await self.until(lambda: self.listed() == (["/round", "/rename"], "/round"))
+        await self.pilot.press("x")
+        await self.until(lambda: self.listed() is None)
+        await self.pilot.press("backspace", "backspace", "backspace")
+        await self.pilot.pause(0.05)
+        self.assertIsNone(self.listed())
+
+    async def test_only_a_command_brings_up_the_list(self):
+        for text in ("/etc/hosts", " /", "a /", "/\n", "/nope", "/chair do", "/stop "):
+            self.app.query_one(board.Prompt).load_text(text)
+            await self.pilot.pause(0.05)
+            self.assertIsNone(self.listed(), text)
+
+    async def test_pick_a_command_from_the_list(self):
+        await self.pilot.press("/", "down", "enter")
+        await self.until(lambda: self.client.calls == [("/next", None)])
+        self.assertEqual((self.typed(), self.listed()), ("", None))
+        await self.pilot.press("/", "up")  # round the end
+        self.assertEqual(self.listed()[1], "/exit")
+        await self.pilot.press("down", "s", "u", "tab")
+        self.assertEqual(self.typed(), "/summarize ")
+        self.assertEqual(self.listed(), (["/summarize"], "/summarize"))  # it still says how it's used
+        await self.pilot.press(*"share", "enter")
+        await self.until(lambda: self.client.calls[1:] == [("/summarize", {"share": True})])
+
+    async def test_a_command_that_can_take_more_is_only_filled_in(self):
+        for keys, filled in (("/d", "/done "), ("/c", "/chair "), ("/ro", "/round "), ("/re", "/rename ")):
+            await self.pilot.press(*(k if k != "/" else "slash" for k in keys), "enter")
+            await self.pilot.pause(0.05)
+            self.assertEqual(self.typed(), filled)
+            self.app.query_one(board.Prompt).clear()
+        self.assertEqual(self.client.calls, [])
+        await self.pilot.press("/", "d", "enter", "enter")
+        await self.until(lambda: self.client.calls == [("/finish", {"summary": True})])
+
+    async def test_escape_closes_the_list_and_stops_nobody(self):
+        await self.show(state="discussing", phase="seats")
+        await self.pilot.press("/", "s", "escape")
+        await self.pilot.pause(0.05)
+        self.assertEqual((self.typed(), self.listed()), ("/s", None))
+        await self.pilot.press("escape")
+        await self.pilot.pause(0.05)
+        self.assertEqual(self.client.calls, [])
+        await self.pilot.press("enter")  # it's as typed now, and that's no command
+        await self.pilot.pause(0.05)
+        self.assertEqual((self.typed(), self.client.calls), ("/s", []))
+        await self.pilot.press("t")
+        await self.until(lambda: self.listed() == (["/stop"], "/stop"))
+
+    async def test_click_a_command(self):
+        await self.pilot.press("/")
+        await self.until(self.listed)
+        await self.pilot.click(board.Commands, offset=(5, 1))
+        await self.until(lambda: self.client.calls == [("/next", None)])
+        await self.pilot.press("h", "i")
+        self.assertEqual(self.typed(), "hi")
+
+    async def test_the_list_leaves_room_in_a_small_window(self):
+        await self.pilot.resize_terminal(50, 14)
+        await self.pilot.press("/", "up")
+        await self.pilot.pause(0.05)
+        menu, prompt = self.app.query_one(board.Commands), self.app.query_one(board.Prompt)
+        self.assertLessEqual(prompt.region.bottom, 14)
+        self.assertGreater(self.app.query_one("#log").region.height, 0)
+        self.assertEqual(menu.scroll_offset.y, menu.max_scroll_y)  # the one picked is in view
+
     async def test_rename(self):
         await self.type("/rename")
         self.assertEqual(self.client.calls, [])

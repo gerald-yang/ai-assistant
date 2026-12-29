@@ -13,6 +13,7 @@ This tab is now called "chat board". Beside it open a tab "chair", and a tab "se
 | On the board | |
 |---|---|
 | any text | A message to everyone, at any time. Shift+Enter or Ctrl+J starts a new line |
+| `/` | List the commands, fewer as you type. ↑ and ↓ choose, Enter runs the command or fills it in if more can follow, Tab only fills it in, Esc closes the list |
 | `/stop`, or Esc twice | Stop everyone; nobody goes on until you speak |
 | `/next` | Don't wait any longer: end this round, or start another |
 | `/chair Do this` | Wake only the chair, for instance to make the changes you agreed on. It reports back, and nobody else is woken until you speak; what you say to everyone meanwhile is discussed after the report. Not during a round: wait for its end, or `/stop` first |
