@@ -53,7 +53,7 @@ brainstorm web --link        # to sign in a device that has to
 
 This opens the board in your browser, and shows the address and a QR code for your phone or another computer on your Tailscale network. It can do what the terminal board does: start, follow, resume and finish a brainstorm, and take part in it. Both can be open on the same session.
 
-- Enter sends and Shift+Enter starts a new line; on a phone Enter starts a new line and the button sends. The terminal board's commands, like `/finish nosummary`, work in the message box too.
+- Enter sends and Shift+Enter starts a new line; on a phone Enter starts a new line and the button sends. The terminal board's commands, like `/finish nosummary`, work in the message box too, and `/` lists them there as well; click or tap one to pick it.
 - Click or tap the title to change it.
 - "Roles…" shows each model's role in a box to change it. It's in the form for a new brainstorm too, for the first round.
 - The rounds are listed on the right, if the window is wide enough. Click one to go to it. On a phone, send `/round list` and tap one.

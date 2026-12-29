@@ -100,6 +100,9 @@ async function key(name, modifiers = 0, code = 13) {
   await send("Input.dispatchKeyEvent", { type: "keyUp", ...press });
 }
 const currentRound = `document.querySelector("#rounds [aria-current]")?.innerText.split("\\n")[0]`;
+// The commands on offer, with the one Enter would take in brackets.
+const offered = `[...document.querySelectorAll("#commands [role=option]")].filter((o) => o.checkVisibility())
+  .map((o) => (o.getAttribute("aria-selected") === "true" ? \`[\${o.dataset.name}]\` : o.dataset.name)).join(" ")`;
 const goTo = (hash) => page(`location.hash = "${hash}"`);
 
 try {
@@ -279,6 +282,62 @@ try {
   await sleep(300);
   await check("/help isn't sent to anyone", `document.querySelectorAll(".entry").length === window.before
     && ${text("hint")}.startsWith("Stopped")`);
+  // The commands are listed while one is typed, as on the terminal board.
+  const type = async (typed) => {
+    await page(`document.getElementById("message").select()`);
+    await send("Input.insertText", { text: typed });
+  };
+  const holds = (typed) => `document.getElementById("message").value === ${JSON.stringify(typed)}`;
+  await type("/");
+  await check("/ lists the commands", `${offered} === "[/stop] /next /chair /finish /round /role /rename /help"
+    && ${inView("commands")} && document.getElementById("commands").getBoundingClientRect().bottom
+      <= document.getElementById("message").getBoundingClientRect().top
+    && document.getElementById("message").getAttribute("aria-activedescendant") === "command-stop"`);
+  await shot("commands");
+  await type("/ro");
+  await check("fewer as you type", `${offered} === "[/round] /role"`);
+  for (const other of ["/rox", " /", "/etc/hosts", "a /", "/chair do", "/stop ", "/\n"]) {
+    await type("/");
+    await type(other);
+    await check(`no list for ${JSON.stringify(other)}`, `${offered} === ""`, 1000);
+  }
+  await type("/");
+  await key("ArrowDown", 0, 40);
+  await check("the arrows choose", `${offered}.startsWith("/stop [/next] /chair")`);
+  await key("ArrowUp", 0, 38);
+  await key("ArrowUp", 0, 38);
+  await check("round the end", `${offered}.endsWith("/rename [/help]")`);
+  await key("Enter");
+  await check("Enter runs the chosen one", `document.querySelectorAll(".help").length === 2 && ${holds("")} && ${offered} === ""`);
+  await type("/f");
+  await key("Enter");
+  await check("one that can take more is only filled in", `${holds("/finish ")} && ${offered} === "[/finish]"
+    && document.getElementById("commands").innerText.includes("/finish nosummary skips the summary")
+    && ${text("hint")}.startsWith("Stopped")`);
+  await type("/ne");
+  await key("Tab", 0, 9);
+  await check("Tab only fills it in", `${holds("/next")} && document.activeElement.id === "message"
+    && ${text("hint")}.startsWith("Stopped")`);
+  await type("/s");
+  await key("Escape", 0, 27);
+  await check("Esc closes the list", `${offered} === "" && ${holds("/s")}`);
+  await key("Enter");
+  await check("then it's as typed", `${text("trouble")}.includes("no command /s.") && ${holds("/s")}`);
+  await send("Input.insertText", { text: "t" });
+  await check("typing on opens it again", `${offered} === "[/stop]"`);
+  await tapInto("phase");
+  await check("it goes away with the focus", `${offered} === ""`);
+  await size(390, 780, true);
+  await tapInto("message");
+  await type("/");
+  await check("it fits on a phone", `${offered}.startsWith("[/stop]") && ${inView("commands")}
+    && document.documentElement.scrollWidth <= 390`);
+  await shot("phone-commands");
+  await tapInto("command-role");
+  await check("a tap picks one", `${holds("/role ")} && document.activeElement.id === "message" && ${offered} === "[/role]"`);
+  await shot("phone-command");
+  await size(1200, 800);
+  await page(`document.getElementById("message").value = ""`);
   await send("Input.insertText", { text: "/round 99" });
   await key("Enter");
   await check("/round needs a round there is", `${text("trouble")}.includes("no round 99")`);

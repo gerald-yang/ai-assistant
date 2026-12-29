@@ -41,6 +41,7 @@ const HELP = {
   "/rename": "/rename New title: only the title changes, not the discussion",
   "/help": "this list",
 };
+const TAKE_MORE = new Set(["/chair", "/finish", "/round", "/role", "/rename"]);
 const LIST_EVERY = 5000;
 const RETRY = 2000;
 
@@ -374,7 +375,7 @@ const board = {
     $("done").hidden = !begun || finishing;
     $("set-roles").hidden = !s.running || finishing || !s.roles;
     $("resume").hidden = s.running || s.state === "finished";
-    fitHeight($("message"));
+    boxChanged();
   },
 
   trouble(text) {
@@ -436,7 +437,7 @@ const board = {
       this.trouble("");
       this.listRoles();
       box.value = "";
-      fitHeight(box);
+      boxChanged();
       return;
     } else if (/^\/role\s/.test(typed)) {
       const [, seat, role] = text.match(/^\/role\s+(\S+)\s*([^]*)$/);
@@ -454,7 +455,7 @@ const board = {
       if (which === "list" && !this.rounds.length) return this.trouble("No rounds yet.");
       this.trouble("");
       box.value = "";
-      fitHeight(box);
+      boxChanged();
       if (round) this.goToRound(round);
       else this.listRounds();
       return;
@@ -464,7 +465,7 @@ const board = {
         this.trouble("");
         this.help();
         box.value = "";
-        fitHeight(box);
+        boxChanged();
         return;
       }
       request = COMMANDS[command];
@@ -481,7 +482,7 @@ const board = {
     if (!sent) return; // it's still in the box
     if (this.id !== id) this.drafts.delete(id);
     else if (box.value === typed) box.value = ""; // unless they typed on
-    fitHeight(box);
+    boxChanged();
   },
 
   hint(text, style = "") {
@@ -564,12 +565,79 @@ function fitHeight(box) {
 
 const touch = matchMedia("(pointer: coarse)");
 
-$("message").oninput = () => fitHeight($("message"));
+// The commands that what's in the box could become, as on the terminal board.
+const menu = {
+  text: "",
+  picked: null,
+
+  offer(text) {
+    if (text === this.text) return; // so that Esc closes it until something is typed
+    this.text = text;
+    let found = [];
+    if (/^\/[a-z]*$/.test(text)) found = Object.keys(HELP).filter((name) => name.startsWith(text));
+    else if (text.endsWith(" ") && TAKE_MORE.has(text.slice(0, -1))) found = [text.slice(0, -1)]; // how to go on
+    $("commands").replaceChildren(...found.map((name) => {
+      const item = el("li", "", el("code", "", name), ` ${HELP[name]}`);
+      item.id = `command-${name.slice(1)}`;
+      item.dataset.name = name;
+      item.setAttribute("role", "option");
+      item.onmousedown = (event) => event.preventDefault(); // or the box would lose the focus
+      item.onclick = () => this.take(name);
+      return item;
+    }));
+    $("commands").hidden = !found.length;
+    this.pick(found[0] ?? null);
+  },
+
+  pick(name) {
+    this.picked = name;
+    $("message").removeAttribute("aria-activedescendant");
+    for (const item of $("commands").children) {
+      const chosen = item.dataset.name === name;
+      item.setAttribute("aria-selected", chosen);
+      if (!chosen) continue;
+      $("message").setAttribute("aria-activedescendant", item.id);
+      item.scrollIntoView({ block: "nearest" });
+    }
+  },
+
+  move(by) {
+    const names = [...$("commands").children].map((item) => item.dataset.name);
+    this.pick(names.at((names.indexOf(this.picked) + by) % names.length));
+  },
+
+  close() {
+    $("commands").hidden = true;
+    this.pick(null);
+  },
+
+  // One that can have more after it is only filled in.
+  take(name, run = true) {
+    const more = TAKE_MORE.has(name);
+    $("message").value = more ? `${name} ` : name;
+    if (run && !more) board.send();
+    else boxChanged();
+  },
+};
+
+function boxChanged() {
+  fitHeight($("message"));
+  menu.offer($("message").value);
+}
+
+$("message").oninput = boxChanged;
 $("message").onkeydown = (event) => {
-  // Enter also picks a word while typing Chinese or Japanese. On a phone it's a new line.
-  if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229 || touch.matches) return;
+  // Enter also picks a word while typing Chinese or Japanese.
+  if (event.shiftKey || event.isComposing || event.keyCode === 229) return;
+  const { picked } = menu;
+  if (picked && event.key === "ArrowDown") menu.move(1);
+  else if (picked && event.key === "ArrowUp") menu.move(-1);
+  else if (picked && event.key === "Tab") menu.take(picked, false);
+  else if (picked && event.key === "Escape") menu.close();
+  else if (event.key !== "Enter" || touch.matches) return; // on a phone it's a new line
+  else if (picked && picked !== $("message").value.trim()) menu.take(picked);
+  else board.send();
   event.preventDefault();
-  board.send();
 };
 $("composer").onsubmit = (event) => {
   event.preventDefault();

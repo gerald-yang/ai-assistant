@@ -133,7 +133,16 @@ textarea { resize: none; display: block; }
 #trouble, #start-trouble, #roles-trouble { color: var(--no); overflow-wrap: anywhere; }
 #trouble { font-size: .9rem; margin-top: .3rem; }
 #trouble:empty, #start-trouble:empty, #roles-trouble:empty { display: none; }
-#composer { display: flex; gap: .6rem; align-items: flex-end; margin-top: .6rem; }
+#composer { position: relative; display: flex; gap: .6rem; align-items: flex-end; margin-top: .6rem; }
+#commands { position: absolute; z-index: 1; bottom: calc(100% + .4rem); left: 0; right: 0; max-height: 45dvh; overflow-y: auto;
+  background: var(--ground); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 16px rgb(0 0 0 / .18); }
+#message:not(:focus) ~ #commands { display: none; }
+#commands li { padding: .4rem .8rem; cursor: pointer; font-size: .9rem; color: var(--quiet);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#commands li:only-child { white-space: normal; }
+#commands li:hover { background: var(--panel); }
+#commands [aria-selected=true] { background: var(--code); }
+#commands code { display: inline-block; min-width: 5.5rem; color: var(--text); font-weight: 600; }
 #message { max-height: 35vh; overflow-y: auto; }
 #send { padding: .5rem 1rem; }
 #actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .6rem; font-size: .9rem; }
