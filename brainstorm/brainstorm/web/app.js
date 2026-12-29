@@ -349,7 +349,8 @@ const board = {
       const [text, style] = mark(seat);
       const name = this.seatStyle(el("span", "name", seat.name), seat.name);
       const item = el("li", "", name, el("span", "effort", seat.effort ?? "effort n/a"),
-        el("span", `mark ${style}`, text));
+        style === "busy" ? el("span", "mark busy", el("span", "dot", text[0]), text.slice(1))
+          : el("span", `mark ${style}`, text));
       item.title = [seat.model, seat.detail].filter(Boolean).join(" · ");
       return item;
     }));

@@ -404,6 +404,10 @@ try {
     && [...document.querySelectorAll("#new-seats label")].map((l) => l.innerText.includes("own role")).join() === "false,true,false"`);
   await shot("new-roles");
   await tapInto("start-button");
+  await check("the dot of a working model blinks", `(() => {
+    const dot = document.querySelector("#seats .busy .dot");
+    return dot?.textContent === "●" && dot.parentElement.textContent === "● working"
+      && getComputedStyle(dot).animationName === "blink"; })()`);
   await check("a session starts", `${text("topic")} === "Started on the web" && !${visible("start")}
     && ${text("seats")}.includes("agy") && !${text("seats")}.includes("claude")`);
   await check("with the role it was given", `document.querySelector("#entries .aside").innerText.includes("Doubt it from the start.")

@@ -64,6 +64,9 @@ COLORS = ("cyan", "magenta", "yellow", "blue", "red", "bright_cyan", "bright_mag
 CHAIR = "bold #1b1200 on #ff9f1c"
 HUMAN = "bold #ffffff on #2563eb"
 BUSY = "#7cc7b0"  # as on the web board
+# Seconds that the dot of a working model shows, and doesn't. hc types into a terminal only
+# once it's been quiet for a while; with less than a second between changes, it never does.
+LIT, UNLIT = 1.2, 0.4
 
 
 def markdown(text):
@@ -183,6 +186,7 @@ class Board(App):
         self.rounds = {}  # number -> its heading in the chat, when it began, and what it voted on
         self.escaped = 0
         self.connected = True
+        self.blinker = None
 
     def compose(self):
         yield Static(id="title")
@@ -293,19 +297,8 @@ class Board(App):
                                   self.phase(), " · ", title, no_wrap=True, overflow="ellipsis")
         self.query_one("#title", Static).update(title)
 
-        seats, blocked = Text(), []
-        for seat in s.get("seats", []):
-            mark, style = self.mark(seat)
-            if seat["state"] == "blocked":
-                blocked.append(seat["name"])
-            color = self.color(seat["name"])
-            for part, look in ((seat["name"], color if color == CHAIR else f"bold {color}"),
-                               (seat["effort"] or "effort n/a", "dim"), (mark, style)):
-                if part != seat["name"]:
-                    seats.append("\u00a0")  # kept together when the line wraps
-                seats.append(part.replace(" ", "\u00a0"), look)
-            seats.append("   ")
-        self.query_one("#seats", Static).update(seats)
+        self.show_seats()
+        blocked = [seat["name"] for seat in s.get("seats", []) if seat["state"] == "blocked"]
 
         if not self.connected:
             hint = Text("The server isn't answering. Trying again…", "bold red")
@@ -327,6 +320,26 @@ class Board(App):
         if s.get("summary_pending"):
             hint.append("  The chair is writing a summary…")
         self.query_one("#hint", Static).update(hint)
+
+    def show_seats(self, lit=True):
+        seats, working = Text(), False
+        for seat in self.session.get("seats", []):
+            mark, style = self.mark(seat)
+            if style == BUSY:
+                working = True
+                mark = mark if lit else mark.replace("●", " ")
+            color = self.color(seat["name"])
+            for part, look in ((seat["name"], color if color == CHAIR else f"bold {color}"),
+                               (seat["effort"] or "effort n/a", "dim"), (mark, style)):
+                if part != seat["name"]:
+                    seats.append("\u00a0")  # kept together when the line wraps
+                seats.append(part.replace(" ", "\u00a0"), look)
+            seats.append("   ")
+        self.query_one("#seats", Static).update(seats)
+        if self.blinker:
+            self.blinker.stop()
+        self.blinker = working and self.connected and self.set_timer(
+            LIT if lit else UNLIT, lambda: self.show_seats(not lit))
 
     def phase(self):
         s = self.session

@@ -417,6 +417,23 @@ class BoardTest(unittest.IsolatedAsyncioTestCase):
             "chair": board.CHAIR, "codex": "bold cyan", "agy": "bold magenta", "high": "dim", "effort n/a": "dim",
             "○ ready": "dim", "● working": board.BUSY, "✓ answered": "green"})
 
+    async def test_the_dot_of_a_working_model_blinks(self):
+        # hc types into a terminal only after a pause of up to a second.
+        self.assertGreater(board.LIT, 1)
+        line = self.app.query_one("#seats", Static)
+        seats = snapshot()["seats"]
+        seats[1] |= {"state": "working", "answer": "waiting"}
+        await self.show(state="discussing", phase="seats", seats=seats)
+        lit = line.content.plain
+        self.assertIn("●\u00a0working", lit)
+        await self.until(lambda: line.content.plain != lit)
+        self.assertEqual(line.content.plain, lit.replace("●", "\u00a0"))  # nothing else moves
+        await self.until(lambda: line.content.plain == lit)
+        await self.show()
+        with mock.patch.object(line, "update") as update:  # nobody works: nothing is drawn
+            await self.pilot.pause(board.LIT + 0.2)
+        update.assert_not_called()
+
     async def test_escape_twice_stops(self):
         await self.pilot.press("escape", "escape")
         await self.pilot.pause(0.05)

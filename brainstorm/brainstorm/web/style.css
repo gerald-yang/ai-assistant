@@ -121,7 +121,11 @@ textarea { resize: none; display: block; }
 #seats .name { margin-right: .35rem; }
 #seats .effort { color: var(--quiet); margin-right: .35rem; }
 .mark { color: var(--quiet); }
-.mark.busy { color: var(--accent); } .mark.good { color: var(--yes); }
+.mark.busy { color: var(--accent); }
+.busy .dot { animation: blink 1.6s step-end infinite; }
+@keyframes blink { 75% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .busy .dot { animation: none; } }
+.mark.good { color: var(--yes); }
 .mark.bad { color: var(--no); } .mark.you { color: var(--warn); font-weight: 600; }
 #hint { font-size: .9rem; margin-top: .3rem; overflow-wrap: anywhere; }
 #hint.bad { color: var(--no); } #hint.you { color: var(--warn); }
