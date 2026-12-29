@@ -1,5 +1,6 @@
 """The board: the discussion in a terminal, and a line to join in."""
 
+import contextlib
 import json
 import os
 import re
@@ -427,17 +428,29 @@ class Board(App):
             self.call_from_thread(self.notify, f"Couldn't open the tab: {why}", severity="error")
 
 
-def own_space():
-    """The Herdr space this terminal is in, so that the models' tabs open beside it."""
+def own_label(label):
+    """What a label of this terminal says, if it's one of Herdr's."""
     terminal = os.environ.get("HC_TERMINAL_ID")
     if not terminal or not shutil.which("hc"):
         return None
     try:
         done = subprocess.run(["hc", "get", terminal, "--json"], capture_output=True, text=True,
                               timeout=10)
-        return json.loads(done.stdout)["labels"].get("herdr.space")
+        return json.loads(done.stdout)["labels"].get(label)
     except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
         return None
+
+
+def own_space():
+    """The Herdr space this terminal is in, so that the models' tabs open beside it."""
+    return own_label("herdr.space")
+
+
+def name_tab():
+    if tab := own_label("herdr.tab"):
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+            subprocess.run(["herdr-app", "do", "tab.rename", json.dumps({"id": tab, "name": "chat board"})],
+                           capture_output=True, timeout=10)
 
 
 def open_board(session_id=None, seats=None):
@@ -450,6 +463,7 @@ def open_board(session_id=None, seats=None):
     else:
         session = client.call("POST", "/sessions", {
             "folder": os.getcwd(), "seats": seats, "space": own_space()})
+    name_tab()
     board = Board(client, session)
     board.run()
     if board.session["state"] == "finished":

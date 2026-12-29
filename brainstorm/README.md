@@ -8,7 +8,7 @@ cd ~/some/project            # where the models start
 brainstorm                   # in a Herdr tab: this tab becomes the board
 ```
 
-The models open in tabs beside it. Type a topic, and they discuss it until they agree on a conclusion, have a question for you, or run out of rounds.
+This tab is now called "chat board". Beside it open a tab "chair", and a tab "seats" with a pane for each of the other models, one above the other. Type a topic, and they discuss it until they agree on a conclusion, have a question for you, or run out of rounds.
 
 | On the board | |
 |---|---|
@@ -119,7 +119,7 @@ Your own settings go in `~/.config/brainstorm/config.toml`. Anything set there r
 
 ## Models
 
-A session opens a Herdr space with a tab for the chair and each seat, without taking you away from what you're looking at. `{"space": "sp…"}` puts the tabs in an existing space instead, and `{"seats": ["codex", "agy"]}` picks seats.
+A session opens a Herdr space with a tab for the chair and one for the seats, without taking you away from what you're looking at. `{"space": "sp…"}` puts the tabs in an existing space instead, and `{"seats": ["codex", "agy"]}` picks seats.
 
 If a model needs you all the same, for instance to sign in, its state is `blocked` and its tab shows the question. The round waits for it, up to `turn_timeout`.
 

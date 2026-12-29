@@ -55,6 +55,15 @@ def kill_terminals(session_id):
             pass  # it's gone already
 
 
+def halves(seats):
+    """Which seat to split off which, so that they end up in order and about as high."""
+    if len(seats) > 1:
+        middle = len(seats) // 2
+        yield seats[middle], seats[0]
+        yield from halves(seats[:middle])
+        yield from halves(seats[middle:])
+
+
 class Ask:
     """A message on its way to a seat, until the turn it starts is over."""
 
@@ -69,6 +78,7 @@ class SeatTerminal:
     def __init__(self, member):
         self.member = member
         self.address = None
+        self.place = {}  # the labels that say which space and tab it's in
         self.status = None  # as hc reports it
         self.turn = 0
         self.changes = 0
@@ -244,24 +254,83 @@ class HerdrDriver:
         return thread
 
     def _open_all(self):
-        """One at a time, so the tabs come in the config's order."""
+        """The chair gets a tab, and the seats share one, one above the other."""
+        for _ in self.seats:
+            if self.opening.get() is None:
+                return
+        chair = self.seats[self.session.info["chair"]]
+        for seat in self.seats.values():
+            if self.resume:
+                self._attach(seat)
+        seats = [s for s in self.seats.values() if s is not chair]
+        there = [s for s in seats if s.attached]
+        missing = [s for s in seats if not s.attached]
+
         names = {}
-        missing = [n for n in self.seats if not (self.resume and self._attach(self.seats[n]))]
-        if self.space is None and missing:
+        if self.space is None and (missing or not chair.attached):
             self.space = "sp" + secrets.token_hex(16)
             names[self.space] = self._space_name()
+        if not chair.attached:
+            chair.place = self._new_tab()
+            names[chair.place["herdr.tab"]] = "chair"
+        place = there[-1].place if there else self._new_tab()
+        if missing and not there:
+            names[place["herdr.tab"]] = "seats"
+        for seat in missing:
+            seat.place = place
         self._thread(self._name, names)
-        while (name := self.opening.get()) is not None:
-            seat = self.seats[name]
+
+        if not chair.attached:
+            self._start(chair)
+        if there:
+            order = zip(missing, [there[-1], *missing])
+        else:
+            order = [(seats[0], None), *halves(seats)]
+        for seat, above in order:
+            self._start(seat, above)
+        # hc doesn't announce a terminal that got its labels later. It does list them
+        # all, with their status, at the start of a stream.
+        if missing and self.events:
+            self.events.terminate()
+        for seat in missing:
+            try:
+                app("do", "pane.rename", json.dumps({"pane": self._pane(seat), "name": seat.member.name}))
+            except (BoardError, OSError, ValueError, KeyError, subprocess.TimeoutExpired):
+                pass  # no window open; its title says what it is
+
+    def _new_tab(self):
+        return {"herdr.space": self.space, "herdr.tab": "tb" + secrets.token_hex(16)}
+
+    def _start(self, seat, above=None):
+        """Open a seat's terminal: in the lower half of another seat's pane, or in its tab."""
+        if self.closed.is_set():
+            return
+        try:
+            try:
+                pane = above and self._pane(above)
+            except (BoardError, ValueError, KeyError):
+                pane = None  # no window open: Herdr will put it beside the others
             if self.closed.is_set():
                 return
-            if seat.attached:
-                continue
-            try:
-                names[self._open(seat)] = name
-            except (BoardError, OSError, subprocess.TimeoutExpired, ValueError) as e:
-                with self.lock:
-                    seat.gone = f"it didn't start: {e}"
+            if pane:
+                self._split(seat, pane)
+            else:
+                self._open(seat)
+        except (BoardError, OSError, subprocess.TimeoutExpired, ValueError, KeyError) as e:
+            with self.lock:
+                seat.gone = f"it didn't start: {e}"
+
+    def _pane(self, seat):
+        """The pane a seat is in. Herdr takes a moment to make one."""
+        for _ in range(40):
+            for space in json.loads(app("ls"))["spaces"]:
+                for tab in space["tabs"]:
+                    for terminal in tab["terminals"]:
+                        if seat.address and terminal["terminal"] == seat.address:
+                            return terminal["pane"]
+            if not seat.address or self.closed.wait(0.25):
+                break
+        raise BoardError(f"{seat.member.name} has no pane")
 
     def _attach(self, seat):
         """Find a seat's terminal from an earlier server, with its model still in it."""
@@ -270,14 +339,17 @@ class HerdrDriver:
                                   "--label", f"seat={seat.member.name}"))["terminals"]
             for terminal in found:
                 if terminal.get("status"):
-                    seat.attached = True
+                    seat.attached, seat.address = True, terminal["address"]
+                    labels = terminal.get("labels") or {}
+                    seat.place = {k: labels[k] for k in ("herdr.space", "herdr.tab") if k in labels}
                 else:  # after a crash hc leaves a shell in its place
                     hc("kill", terminal["address"])
         except (BoardError, OSError, ValueError, KeyError, subprocess.TimeoutExpired):
             pass
         return seat.attached
 
-    def _open(self, seat):
+    def _command(self, seat, *options):
+        """What runs in a seat's terminal, with no shell around it."""
         what = self.launches[seat.member.name]
         path = launch.search_path()
         program = shutil.which(what.argv[0], path=path)
@@ -291,13 +363,34 @@ class HerdrDriver:
         env = {"PATH": path, "BRAINSTORM_SEAT": seat.member.name, **what.env}
         if "BRAINSTORM_HOME" in os.environ:
             env["BRAINSTORM_HOME"] = os.environ["BRAINSTORM_HOME"]
-        tab = "tb" + secrets.token_hex(16)
-        labels = {"herdr.space": self.space, "herdr.tab": tab,
-                  LABEL: self.session.id, "seat": seat.member.name}
-        hc("run", "--bg", "--no-parent", "--no-notify", "--json", "--cwd", str(what.cwd),
-           *(x for k, v in labels.items() for x in ("--label", f"{k}={v}")),
-           "--", "env", *(f"{k}={v}" for k, v in env.items()), program, *what.argv[1:])
-        return tab
+        return ["env", *options, *(f"{k}={v}" for k, v in env.items()), program, *what.argv[1:]]
+
+    def _labels(self, seat):
+        return [f"{LABEL}={self.session.id}", f"seat={seat.member.name}"]
+
+    def _open(self, seat):
+        labels = [*(f"{k}={v}" for k, v in seat.place.items()), *self._labels(seat)]
+        made = json.loads(hc(
+            "run", "--bg", "--no-parent", "--no-notify", "--json",
+            "--cwd", str(self.launches[seat.member.name].cwd),
+            *(x for label in labels for x in ("--label", label)), "--", *self._command(seat)))
+        with self.lock:
+            seat.address = seat.address or made.get("address")
+
+    def _split(self, seat, pane):
+        # A split starts in the other pane's folder.
+        command = self._command(seat, "-C", str(self.launches[seat.member.name].cwd))
+        made = json.loads(app("do", "pane.split", json.dumps(
+            {"pane": pane, "direction": "down", "argv": command})))
+        if "terminal" not in made:
+            raise BoardError(made.get("error") or "Herdr didn't split the tab")
+        with self.lock:
+            seat.address = made["terminal"]
+        try:
+            hc("label", made["terminal"], *self._labels(seat))
+        except (BoardError, OSError, subprocess.TimeoutExpired):
+            hc("kill", made["terminal"])  # nothing would find it any more
+            raise
 
     def _name(self, wanted):
         """Name the new space and tabs, for as long as it takes Herdr to show them.
@@ -320,8 +413,7 @@ class HerdrDriver:
                             del todo[item["id"]]
             except (BoardError, OSError, ValueError, KeyError, subprocess.TimeoutExpired):
                 continue  # no window open; the seats work all the same
-            expected = sum(not s.attached for s in self.seats.values()) + (self.space in wanted)
-            right = right + 1 if not todo and len(wanted) == expected else 0
+            right = right + 1 if not todo else 0
             if right == 4:
                 return
 

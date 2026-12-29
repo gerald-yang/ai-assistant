@@ -460,6 +460,22 @@ class Starting(unittest.TestCase):
             board.os.environ.pop("HC_TERMINAL_ID", None)
             self.assertIsNone(board.own_space())
 
+    def test_names_its_tab(self):
+        answer = subprocess.CompletedProcess([], 0, '{"labels": {"herdr.tab": "tb1"}}', "")
+        with mock.patch.dict(board.os.environ, {"HC_TERMINAL_ID": "t1"}), \
+                mock.patch.object(board.shutil, "which", return_value="/bin/hc"), \
+                mock.patch.object(board.subprocess, "run", return_value=answer) as run:
+            board.name_tab()
+            command = run.call_args[0][0]
+            self.assertEqual(command[:3], ["herdr-app", "do", "tab.rename"])
+            self.assertEqual(json.loads(command[3]), {"id": "tb1", "name": "chat board"})
+            run.side_effect = [answer, OSError("no window")]
+            board.name_tab()  # it's only a name
+        with mock.patch.dict(board.os.environ), mock.patch.object(board.subprocess, "run") as run:
+            board.os.environ.pop("HC_TERMINAL_ID", None)
+            board.name_tab()
+            run.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

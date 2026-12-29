@@ -313,6 +313,141 @@ class Seats(Case):
         self.assertIn(f"brainstorm={self.session.id}", run)
 
 
+class StandIn:
+    """Herdr, as far as the driver uses it: tabs of terminals, one above the other."""
+
+    def __init__(self):
+        self.tabs, self.labels, self.programs, self.names = {}, {}, {}, {}
+        self.window = True
+        self.slow = 2  # looks until a terminal with labels has its pane
+        self.killed = []
+
+    def add(self, labels, program=(), at=None):
+        address = f"t{len(self.labels) + 1}"
+        self.labels[address], self.programs[address] = labels, list(program)
+        tab = self.tabs.setdefault(labels["herdr.tab"], [])
+        tab.insert(len(tab) if at is None else at, address)
+        return address
+
+    def hc(self, *args, timeout=0):
+        given = dict(a.split("=", 1) for flag, a in zip(args, args[1:]) if flag == "--label")
+        if args[0] == "run":
+            return json.dumps({"address": self.add(given, args[args.index("--") + 1:])})
+        if args[0] == "label":
+            self.labels[args[1]] |= dict(a.split("=", 1) for a in args[2:])
+        elif args[0] == "kill":
+            self.killed.append(args[1])
+        elif args[0] == "ls":
+            return json.dumps({"terminals": [
+                {"address": a, "labels": labels, "status": {"state": "idle"}}
+                for a, labels in self.labels.items() if given.items() <= labels.items()]})
+        return "{}"
+
+    def app(self, *args):
+        if not self.window:
+            raise BoardError("no window is open")
+        if args[0] == "ls":
+            self.slow -= 1
+            return json.dumps({"spaces": [{"id": "sp1", "name": "mine", "tabs": [
+                {"id": tab, "name": self.names.get(tab), "terminals": [
+                    {"terminal": a, "pane": f"pane-{a}"} for a in found if self.slow < 0]}
+                for tab, found in self.tabs.items()]}]})
+        given = json.loads(args[2])
+        if args[1] == "pane.split":
+            assert given["direction"] == "down", given
+            beside = given["pane"].removeprefix("pane-")
+            tab = self.labels[beside]["herdr.tab"]
+            new = self.add({"herdr.space": "sp1", "herdr.tab": tab}, given["argv"],
+                           self.tabs[tab].index(beside) + 1)
+            return json.dumps({"pane": f"pane-{new}", "terminal": new})
+        self.names[given.get("id") or given["pane"]] = given["name"]
+        return "{}"
+
+    def seats(self, tab):
+        return [self.labels[a].get("seat") for a in self.tabs[tab]]
+
+
+class Tabs(Case):
+    def setUp(self):
+        super().setUp()
+        self.herdr = StandIn()
+        for target, name, value in ((herdr.HerdrDriver, "_follow", lambda driver: None),
+                                    (herdr, "hc", self.herdr.hc), (herdr, "app", self.herdr.app),
+                                    (herdr.launch, "trust", lambda folder: None),
+                                    (herdr.shutil, "which", lambda c, path=None: f"/bin/{c}")):
+            patch = mock.patch.object(target, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def open(self, count=3, resume=False):
+        members = self.members[:count + 1]
+        self.driver = herdr.HerdrDriver(self.session, members, "sp1", resume)
+        self.addCleanup(self.driver.close)
+        self.driver.events = mock.Mock()
+        for member in members:
+            self.driver.open(member.name)
+        self.driver.opener.join(10)
+        self.assertFalse(self.driver.opener.is_alive())
+        self.assertEqual({n: s.gone for n, s in self.driver.seats.items()}, dict.fromkeys(self.driver.seats))
+
+    def named(self, wanted):
+        for _ in range(200):
+            if [self.herdr.names.get(t) for t in self.herdr.tabs] == wanted:
+                return
+            time.sleep(0.02)
+        self.fail(f"the names are {self.herdr.names}")
+
+    def test_the_chair_has_a_tab_and_the_seats_share_one(self):
+        self.open()
+        chair, seats = self.herdr.tabs
+        self.assertEqual((self.herdr.seats(chair), self.herdr.seats(seats)),
+                         (["chair"], ["claude", "codex", "agy"]))
+        self.named(["chair", "seats"])
+        self.assertEqual([self.herdr.names.get(f"pane-{a}") for a in self.herdr.tabs[seats]],
+                         ["claude", "codex", "agy"])
+        for address, labels in self.herdr.labels.items():
+            self.assertEqual(labels["brainstorm"], self.session.id)
+            program = self.herdr.programs[address]
+            self.assertIn(f"BRAINSTORM_SEAT={labels['seat']}", program)
+            self.assertEqual(program[0], "env")  # and no shell
+        # The status of a pane that was split off only comes with a new look at them all.
+        self.assertEqual(self.driver.terminal("codex"), self.herdr.tabs[seats][1])
+        self.driver.events.terminate.assert_called_once()
+
+    def test_they_start_in_their_folder(self):
+        self.open()
+        folder = self.session.info["folder"]
+        for address in self.herdr.tabs[list(self.herdr.tabs)[1]][1:]:
+            self.assertEqual(self.herdr.programs[address][1:3], ["-C", folder])
+
+    def test_the_order_holds_for_more_seats(self):
+        self.open(4)
+        self.assertEqual(self.herdr.seats(list(self.herdr.tabs)[1]), ["claude", "codex", "agy", "opencode"])
+
+    def test_one_seat(self):
+        self.open(1)
+        self.named(["chair", "seats"])
+        self.assertEqual([self.herdr.seats(t) for t in self.herdr.tabs], [["chair"], ["claude"]])
+
+    def test_without_a_window_they_still_share_a_tab(self):
+        self.herdr.window = False
+        self.open()
+        self.assertEqual([self.herdr.seats(t) for t in self.herdr.tabs], [["chair"], ["claude", "codex", "agy"]])
+
+    def test_a_seat_that_is_missing_after_a_restart_joins_the_others(self):
+        self.open()
+        chair, seats = self.herdr.tabs
+        gone = self.herdr.tabs[seats].pop(1)
+        del self.herdr.labels[gone]
+        self.herdr.labels["t7"] = self.herdr.labels["t8"] = {"herdr.tab": "other"}  # so addresses stay unique
+        self.driver.close()
+        self.open(resume=True)
+        self.assertEqual(list(self.herdr.tabs), [chair, seats])
+        self.assertEqual(sorted(self.herdr.seats(seats)), ["agy", "claude", "codex"])
+        self.assertTrue(self.driver.attached("claude"))
+        self.assertFalse(self.driver.attached("codex"))
+
+
 class RealHc(unittest.TestCase):
     def test_failure_is_explained(self):
         if not herdr.shutil.which("hc"):
