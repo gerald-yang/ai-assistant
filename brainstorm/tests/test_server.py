@@ -118,6 +118,31 @@ class Server(unittest.TestCase):
         self.assertEqual(self.call("POST", path + "/next")["round"], 2)
         self.assertEqual(self.call("GET", path)["topic"], "hi")
 
+    def test_roles(self):
+        path = f"/sessions/{self.new(seats=['codex', 'agy'])['id']}"
+        usual = self.call("GET", path)["roles"]
+        self.assertIn("Say what you think", usual["codex"])
+        self.assertEqual(self.call("POST", path + "/role", {"seat": "codex", "role": "Doubt it."})["roles"],
+                         {**usual, "codex": "Doubt it."})
+        self.assertEqual(self.call("GET", path)["reason"], "topic")
+        self.assertEqual(self.status_of("POST", path + "/role", {"seat": "chair", "role": "x"}), 409)
+        self.stop()
+        self.start()
+        self.assertEqual(self.call("POST", path + "/resume")["roles"]["codex"], "Doubt it.")
+        self.assertEqual(self.call("POST", path + "/role", {"seat": "codex"})["roles"], usual)
+
+    def test_start_with_roles(self):
+        new = self.new(topic="Cache X?", seats=["codex", "agy"], roles={"codex": "Doubt it."})
+        self.assertEqual(new["roles"]["codex"], "Doubt it.")
+        self.assertIn("Say what you think", new["roles"]["agy"])
+        entries = self.call("GET", f"/sessions/{new['id']}/messages")
+        self.assertIn("Doubt it.", entries[0]["text"])  # before the topic, so the first round has it
+        self.assertEqual(entries[1]["text"], "Cache X?")
+        for roles in ({"claude": "x"}, {"chair": "x"}, {"codex": " "}):
+            self.assertEqual(self.status_of("POST", "/sessions", {
+                "folder": str(self.home), "topic": "x", "seats": ["codex"], "roles": roles}), 409, roles)
+        self.assertEqual(len(self.call("GET", "/sessions")), 1)  # none was started
+
     def test_something_for_the_chair_alone(self):
         path = f"/sessions/{self.new(seats=['codex'])['id']}"
         self.assertEqual(self.status_of("POST", path + "/chair", {"text": "apply it"}), 409)

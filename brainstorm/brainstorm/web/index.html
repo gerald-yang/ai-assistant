@@ -51,6 +51,7 @@
         <button id="stop" type="button">Stop</button>
         <button id="next" type="button"></button>
         <button id="summarize" type="button">Summarize</button>
+        <button id="set-roles" type="button">Roles…</button>
         <button id="done" type="button">Finish…</button>
         <button id="resume" class="main" type="button">Resume</button>
       </div>
@@ -64,7 +65,8 @@
       <input id="new-folder" list="folders" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="~/some/project">
       <datalist id="folders"></datalist>
       <p class="note">The models start in this folder with full access to this computer. What they post goes to every model taking part.</p>
-      <fieldset><legend>Models</legend><div id="new-seats"></div></fieldset>
+      <fieldset><legend>Models</legend><div id="new-seats"></div>
+        <button id="new-roles" type="button">Roles…</button></fieldset>
       <p id="start-trouble" role="alert"></p>
       <button id="start-button" class="main">Start</button>
     </form>
@@ -74,6 +76,15 @@
     <ol id="round-list"></ol>
   </nav>
 </div>
+
+<dialog id="roles" aria-labelledby="roles-title">
+  <h2 id="roles-title" tabindex="-1" autofocus>Roles</h2>
+  <p>What part each model plays in this brainstorm, from its next turn on. Empty a box to go back to the role in the config.</p>
+  <div id="role-list"></div>
+  <p id="roles-trouble" role="alert"></p>
+  <button id="roles-save" class="main" type="button">Save</button>
+  <button id="roles-cancel" type="button">Go back</button>
+</dialog>
 
 <dialog id="finish" aria-labelledby="finish-title">
   <h2 id="finish-title">Finish this brainstorm?</h2>

@@ -39,6 +39,8 @@ const HELP = {
   "/summarize": "a summary for you; /summarize share sends it to the models too",
   "/done": "finish: the chair's summary and the whole chat go into a file; /done nosummary skips the summary",
   "/round": "/round 3 goes to the start of round 3; /round list shows them all",
+  "/role": "/role codex Doubt everything: codex's role from its next turn on; /role codex default undoes it; "
+    + "/role shows all roles",
   "/rename": "/rename New title: only the title changes, not the discussion",
   "/help": "this list",
 };
@@ -76,7 +78,7 @@ const oneLine = (text) => text.split(/\s+/).filter(Boolean).join(" ");
 
 function signedOut(why = "") {
   board.close();
-  if ($("finish").open) $("finish").close();
+  closeDialogs();
   $("app").hidden = true;
   $("signin").hidden = false;
   if (why) $("signin-why").textContent = why;
@@ -365,7 +367,7 @@ const board = {
 
   // Only what would work right now.
   offer(s) {
-    const begun = s.running && s.last_seq > 0;
+    const begun = s.running && s.reason !== "topic";
     const finishing = s.state === "finishing";
     $("composer").hidden = !s.running || finishing;
     $("message").placeholder = s.reason === "topic" ? "What should they discuss?" : "Message, or /help";
@@ -374,6 +376,7 @@ const board = {
     $("next").textContent = s.phase === "seats" ? "End this round" : "Another round";
     $("summarize").hidden = !begun || finishing || s.summary_pending;
     $("done").hidden = !begun || finishing;
+    $("set-roles").hidden = !s.running || finishing || !s.roles;
     $("resume").hidden = s.running || s.state === "finished";
     fitHeight($("message"));
   },
@@ -406,6 +409,11 @@ const board = {
     this.showAside(list);
   },
 
+  listRoles() {
+    this.showAside(el("dl", "aside help roles", ...Object.entries(this.session.roles ?? {}).flatMap(([name, role]) =>
+      [el("dt", "", this.seatStyle(el("span", "name", name), name)), el("dd", "", role || "no role")])));
+  },
+
   showAside(node) {
     $("entries").append(node);
     this.pinned = true;
@@ -428,6 +436,18 @@ const board = {
       const task = text.slice("/chair".length).trim();
       if (!task) return this.trouble("Put what the chair should do after it: /chair Do this");
       request = ["/chair", { text: task }];
+    } else if (/^\/role(\s+list)?\s*$/.test(typed)) {
+      this.trouble("");
+      this.listRoles();
+      box.value = "";
+      fitHeight(box);
+      return;
+    } else if (/^\/role\s/.test(typed)) {
+      const [, seat, role] = text.match(/^\/role\s+(\S+)\s*([^]*)$/);
+      if (!role) {
+        return this.trouble(`Put the role after it: /role ${seat} Doubt everything, or /role ${seat} default`);
+      }
+      request = ["/role", { seat, role: role === "default" ? null : role }];
     } else if (/^\/round(\s+\S+)?\s*$/.test(typed)) {
       const which = text.split(/\s+/)[1] ?? "list";
       const round = this.rounds.find((r) => String(r.number) === which);
@@ -606,7 +626,72 @@ for (const [id, summary] of [["finish-summary", true], ["finish-plain", false]])
   };
 }
 
+function closeDialogs() {
+  for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
+}
+
+// Shows a box for each role. `save` gets one that was changed, null for the config's, and
+// returns what went wrong, if anything did.
+function editRoles(roles, save) {
+  const boxes = Object.entries(roles).map(([name, role]) => {
+    const box = el("textarea");
+    Object.assign(box, { rows: 2, value: role, placeholder: "The role in the config" });
+    box.oninput = () => fitHeight(box);
+    return { name, role, box };
+  });
+  $("role-list").replaceChildren(...boxes.map(({ name, box }) => el("label", "", el("span", "name", name), box)));
+  $("roles-trouble").textContent = "";
+  button("roles-save", async () => {
+    $("roles-trouble").textContent = "";
+    for (const one of boxes) {
+      const role = one.box.value.trim();
+      if (role === one.role.trim()) continue;
+      const wrong = await save(one.name, role || null);
+      if (wrong) {
+        $("roles-trouble").textContent = wrong;
+        return;
+      }
+      one.role = role; // so that another try doesn't send it again
+    }
+    $("roles").close();
+  });
+  $("roles").showModal();
+  for (const { box } of boxes) fitHeight(box);
+}
+
+$("roles-cancel").onclick = () => $("roles").close();
+$("set-roles").onclick = () => editRoles(board.session.roles, async (seat, role) => {
+  if (await board.act("/role", { seat, role })) return "";
+  const wrong = $("trouble").textContent;
+  board.trouble("");
+  return wrong;
+});
+
 // A new session
+
+const start = { seats: [], roles: {} }; // the roles that aren't the config's
+const chosenSeats = () => [...$("new-seats").querySelectorAll("input:checked")].map((box) => box.value);
+
+function markOwnRoles() {
+  for (const box of $("new-seats").querySelectorAll("input")) {
+    box.parentElement.querySelector(".own").textContent = box.value in start.roles ? "own role" : "";
+  }
+}
+
+$("new-roles").onclick = () => {
+  const chosen = chosenSeats();
+  if (!chosen.length) {
+    $("start-trouble").textContent = "Pick at least one model.";
+    return;
+  }
+  $("start-trouble").textContent = "";
+  const roles = start.seats.filter((s) => chosen.includes(s.name)).map((s) => [s.name, start.roles[s.name] ?? s.role]);
+  editRoles(Object.fromEntries(roles), async (name, role) => {
+    if (role && role !== start.seats.find((s) => s.name === name).role) start.roles[name] = role;
+    else delete start.roles[name];
+    markOwnRoles();
+  });
+};
 
 async function openStart() {
   $("start-trouble").textContent = "";
@@ -628,8 +713,10 @@ async function openStart() {
     const box = el("input");
     Object.assign(box, { type: "checkbox", checked: true, value: seat.name });
     const about = [seat.model, seat.effort && `${seat.effort} effort`].filter(Boolean).join(", ");
-    return el("label", "", box, seat.name, el("span", "", about));
+    return el("label", "", box, seat.name, el("span", "", about), el("span", "own"));
   }));
+  start.seats = options.seats;
+  markOwnRoles();
   if (!touch.matches) $("new-topic").focus();
 }
 
@@ -638,15 +725,17 @@ $("start").onsubmit = async (event) => {
   const trouble = (text) => { $("start-trouble").textContent = text; };
   const topic = $("new-topic").value.trim();
   const folder = $("new-folder").value.trim();
-  const seats = [...$("new-seats").querySelectorAll("input:checked")].map((box) => box.value);
+  const seats = chosenSeats();
+  const roles = Object.fromEntries(Object.entries(start.roles).filter(([name]) => seats.includes(name)));
   if (!topic) return trouble("Type a topic first.");
   if (!folder) return trouble("Which folder may the models read?");
   if (!seats.length) return trouble("Pick at least one model.");
   trouble("");
   $("start-button").disabled = true;
   try {
-    const session = await post("/sessions", { topic, folder, seats });
+    const session = await post("/sessions", { topic, folder, seats, roles });
     $("new-topic").value = "";
+    start.roles = {};
     location.replace(`#/s/${session.id}`);
   } catch (error) {
     trouble(error instanceof Refused ? error.message : "The server isn't answering. Try again.");
@@ -658,6 +747,7 @@ $("start").onsubmit = async (event) => {
 // Getting around
 
 async function route() {
+  closeDialogs(); // they were about the page that was there
   const code = location.hash.match(/^#login=(.+)$/)?.[1];
   if (code && !(await signIn(code))) return;
   if (!code && $("app").hidden) {

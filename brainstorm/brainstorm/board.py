@@ -41,12 +41,14 @@ COMMANDS = {
     "/done": "finish: the chair's summary and the whole chat go into a file; "
              "/done nosummary skips the summary",
     "/round": "/round 3 goes to the start of round 3; /round list shows them all",
+    "/role": "/role codex Doubt everything: codex's role from its next turn on; /role codex default undoes it; "
+             "/role shows all roles",
     "/rename": "/rename New title: only the title changes, not the discussion",
     "/help": "this list",
     "/exit": "close the board; the discussion carries on",
 }
 OPTIONS = {"/summarize": "share", "/done": "nosummary"}
-TAKE_MORE = {"/chair", "/round", "/rename", *OPTIONS}
+TAKE_MORE = {"/chair", "/round", "/role", "/rename", *OPTIONS}
 WAITING = {
     "topic": "Type a topic to start.",
     "concluded": "Everyone who voted agrees. Say what to discuss next, or /done.",
@@ -388,6 +390,10 @@ class Board(App):
             self.send("/chair", {"text": text[len(word):].strip()}, draft=message.text)
             prompt.clear()
             return
+        if word == "/role":
+            if self.set_role(text[len(word):].split(None, 1), message.text):
+                prompt.clear()
+            return
         if word == "/round" and len(rest) < 2:
             if self.go_to_round(*rest):
                 prompt.clear()
@@ -416,6 +422,21 @@ class Board(App):
         """Show something in the chat that isn't part of the discussion."""
         self.log_view.mount(Static(Text("\n".join(lines)), classes="who aside"))
         self.log_view.anchor()
+
+    def set_role(self, given, draft):
+        """Set a seat's role, or list them all. Returns whether the command was complete."""
+        if not given or given == ["list"]:
+            roles = self.session.get("roles", {})
+            self.tell([*(f"{name}: {clean(role) or 'no role'}" for name, role in roles.items()), "",
+                       "/role codex Doubt everything: sets codex's role for this brainstorm."])
+        elif len(given) < 2:
+            self.notify(f"Put the role after it: /role {given[0]} Doubt everything, or /role {given[0]} default",
+                        severity="warning")
+            return False
+        else:
+            name, role = given[0], given[1].strip()
+            self.send("/role", {"seat": name, "role": None if role == "default" else role}, draft=draft)
+        return True
 
     def go_to_round(self, which="list"):
         """Go to a round, or list them all. Returns whether that worked."""

@@ -270,7 +270,7 @@ try {
   await send("Input.insertText", { text: "/help" });
   await key("Enter");
   await check("/help lists the commands", `document.querySelector(".help").innerText.includes("/summarize share")
-    && document.querySelectorAll(".help dt").length === 8 && ${atEnd}
+    && document.querySelectorAll(".help dt").length === 9 && ${atEnd}
     && document.getElementById("message").value === "" && ${text("trouble")} === ""`);
   await shot("help");
   await size(390, 780, true);
@@ -326,6 +326,53 @@ try {
   await check("and then it's my turn", `${text("phase")}.includes("waiting for you")
     && ${text("hint")}.startsWith("The chair has reported back") && ${text("trouble")} === ""`);
   await shot("chair");
+  await page(`window.before = document.querySelectorAll(".entry").length`);
+  await send("Input.insertText", { text: "/role codex" });
+  await key("Enter");
+  await check("/role needs a role", `${text("trouble")}.includes("/role codex default")`);
+  await send("Input.insertText", { text: " Doubt it.\nAll of it." });
+  await key("Enter");
+  await check("/role sets a model's role", `${text("entries")}.includes("codex's role from its next turn on: Doubt it. All of it.")
+    && document.getElementById("message").value === "" && ${text("trouble")} === ""`);
+  await send("Input.insertText", { text: "/role" });
+  await key("Enter");
+  await check("/role alone shows them all", `(() => {
+    const list = document.querySelector(".roles");
+    const names = [...list.querySelectorAll("dt")].map((n) => n.textContent);
+    return names.join() === "claude,codex,agy"
+      && list.querySelectorAll("dd")[names.indexOf("codex")].textContent === "Doubt it.\\nAll of it."; })()`);
+  await check("and none of it is a message", `document.querySelectorAll(".entry").length === window.before`);
+  await shot("roles");
+  const role = (name) => `[...document.querySelectorAll("#role-list label")].find(
+    (l) => l.textContent.startsWith("${name}")).querySelector("textarea")`;
+  await tapInto("set-roles");
+  await check("a button shows each model's role", `document.getElementById("roles").open
+    && document.querySelectorAll("#role-list textarea").length === 3
+    && ${role("codex")}.value === "Doubt it.\\nAll of it." && ${role("agy")}.value.startsWith("Say what you think")`);
+  await shot("roles-dialog");
+  await page(`${role("codex")}.value = ""; ${role("agy")}.value = "Dream <b>big</b>."; window.lines = ${text("entries")}.length`);
+  await tapInto("roles-save");
+  await check("where they can be changed", `(() => { const added = ${text("entries")}.slice(window.lines);
+    return !document.getElementById("roles").open && added.includes("agy's role from its next turn on: Dream <b>big</b>.")
+      && added.includes("codex's role from its next turn on is the config's again") && !added.includes("claude's role"); })()`);
+  await tapInto("set-roles");
+  await check("and the emptied one is the default again", `${role("codex")}.value.startsWith("Say what you think")
+    && ${role("agy")}.value === "Dream <b>big</b>."`);
+  await page(`${role("codex")}.value = "Never mind."`);
+  await tapInto("roles-cancel");
+  await check("going back changes nothing", `!document.getElementById("roles").open
+    && !${text("entries")}.includes("Never mind.")`);
+  await size(390, 780, true);
+  await tapInto("set-roles");
+  await check("the roles fit on a phone", `document.getElementById("roles").getBoundingClientRect().right <= 390
+    && document.getElementById("roles").scrollWidth <= document.getElementById("roles").clientWidth`);
+  await shot("phone-roles");
+  await goTo("#/");
+  await check("leaving the page closes them", `!document.getElementById("roles").open`);
+  await size(1200, 800);
+  await goTo(`#/s/${given.running}`);
+  await check("and the discussion is back", `${visible("composer")} && ${text("topic")}.includes("Caching")`);
+  await tapInto("message");
   await send("Input.insertText", { text: "a draft" });
   await tapInto("summarize");
   await check("a summary only for me", `${text("entries")}.includes("only you saw this")`);
@@ -348,9 +395,19 @@ try {
   await tapInto("start-button");
   await check("a wrong folder is explained", `${text("start-trouble")}.includes("no folder")`);
   await page(`document.getElementById("new-folder").value = window.good`);
+  await tapInto("new-roles");
+  await check("roles can be set before the first round", `document.getElementById("roles").open
+    && document.querySelectorAll("#role-list textarea").length === 2 && ${role("agy")}.value.startsWith("Say what you think")`);
+  await page(`${role("codex")}.value = "Doubt it from the start."`);
+  await tapInto("roles-save");
+  await check("the form says who has one", `!document.getElementById("roles").open
+    && [...document.querySelectorAll("#new-seats label")].map((l) => l.innerText.includes("own role")).join() === "false,true,false"`);
+  await shot("new-roles");
   await tapInto("start-button");
   await check("a session starts", `${text("topic")} === "Started on the web" && !${visible("start")}
     && ${text("seats")}.includes("agy") && !${text("seats")}.includes("claude")`);
+  await check("with the role it was given", `document.querySelector("#entries .aside").innerText.includes("Doubt it from the start.")
+    && !${text("entries")}.includes("agy's role")`);
   await check("it is discussed", `${text("entries")}.includes("what codex thinks in round 1")`);
   await tapInto("done");
   await check("finishing asks first", `document.getElementById("finish").open`);

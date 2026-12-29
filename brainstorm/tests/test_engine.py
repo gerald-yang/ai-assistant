@@ -694,6 +694,35 @@ class Resuming(Case):
         self.restart(kept=["chair"])
         self.assertEqual(self.where(), ("waiting", "resumed"))
 
+    def test_roles_outlive_a_restart(self):
+        self.run_.set_role("codex", "Doubt it.")
+        self.run_.set_role("agy", "Dream.")
+        self.start()
+        self.all_answer()
+        self.run_.set_role("agy", "Be brief.")  # it hasn't heard of this one yet
+        self.restart(kept=["codex", "agy"])
+        self.run_.next()
+        self.tick()
+        self.woken()
+        self.assertNotIn("role", self.last_text["codex"])  # it knows
+        self.assertIn("Your role is now:\nBe brief.\n", self.last_text["agy"])
+        self.restart()
+        self.run_.next()
+        self.tick()
+        self.woken()
+        self.assertIn("Your role:\nDoubt it.\n", self.last_text["codex"])
+
+    def test_a_role_for_a_model_from_before_roles_were_noted(self):
+        self.start()
+        self.session.update(told_roles={})
+        self.restart(kept=SEATS)
+        self.run_.set_role("codex", "Doubt it.")
+        self.run_.next()
+        self.tick()
+        self.woken()
+        self.assertIn("Your role is now:\nDoubt it.\n", self.last_text["codex"])
+        self.assertNotIn("role", self.last_text["claude"])
+
     def test_before_a_topic(self):
         self.restart(kept=SEATS)
         self.assertEqual(self.where(), ("waiting", "topic"))
@@ -723,6 +752,55 @@ class Roles(Case):
 
     def test_a_role_can_be_left_out(self):
         self.assertNotIn("Your role", self.brief("codex", codex=""))
+
+    def test_set_before_the_first_round(self):
+        self.run_.roles = dict.fromkeys(SEATS, "Say what you think.")
+        self.run_.set_role("codex", "  Doubt {it}.\nAll of it. ")
+        self.assertEqual(self.run_.snapshot()["roles"], {
+            "claude": "Say what you think.", "codex": "Doubt {it}.\nAll of it.", "agy": "Say what you think."})
+        note = self.run_.log.entries[-1]
+        self.assertEqual((note["to"], note["text"]),
+                         ("human", "codex's role from its next turn on: Doubt {it}. All of it."))
+        # That isn't a topic yet.
+        self.assertEqual(self.where(), ("waiting", "topic"))
+        for too_early in (self.run_.next, self.run_.summarize, self.run_.finish, lambda: self.run_.ask_chair("x")):
+            self.assertRaises(BoardError, too_early)
+        self.start()
+        self.woken()
+        self.assertIn("Your role:\nDoubt {it}.\nAll of it.\n", self.last_text["codex"])
+        self.assertIn("Your role:\nSay what you think.\n", self.last_text["claude"])
+
+    def test_set_between_rounds(self):
+        self.run_.roles = dict.fromkeys(SEATS, "Say what you think.")
+        self.start()
+        self.woken()
+        self.run_.set_role("codex", "Doubt it.")
+        self.assertEqual(self.woken(), [])  # it isn't disturbed
+        self.all_answer()
+        self.chair("continue")
+        self.tick()
+        self.woken()
+        self.assertTrue(self.last_text["codex"].startswith("Your role is now:\nDoubt it.\n\nRound 2."))
+        self.assertNotIn("role", self.last_text["claude"])
+        self.run_.set_role("codex", None)
+        self.assertEqual(self.run_.log.entries[-1]["text"],
+                         "codex's role from its next turn on is the config's again: Say what you think.")
+        self.all_answer()
+        self.chair("continue")
+        self.tick()
+        self.woken()
+        self.assertIn("Your role is now:\nSay what you think.\n", self.last_text["codex"])
+        self.all_answer()
+        self.run_.next()
+        self.tick()
+        self.woken()
+        self.assertNotIn("role", self.last_text["codex"])  # told once
+
+    def test_roles_that_cannot_be_set(self):
+        for name, role in (("chair", "Lead."), ("gpt", "Doubt it."), ("codex", " ")):
+            with self.assertRaises(BoardError, msg=name):
+                self.run_.set_role(name, role)
+        self.assertEqual(self.run_.log.entries, [])
 
     def test_the_chair_has_its_own(self):
         text = self.brief("chair", codex="Find what's wrong with it.")

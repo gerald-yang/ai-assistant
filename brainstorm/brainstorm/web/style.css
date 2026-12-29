@@ -126,9 +126,9 @@ textarea { resize: none; display: block; }
 #hint { font-size: .9rem; margin-top: .3rem; overflow-wrap: anywhere; }
 #hint.bad { color: var(--no); } #hint.you { color: var(--warn); }
 
-#trouble, #start-trouble { color: var(--no); overflow-wrap: anywhere; }
+#trouble, #start-trouble, #roles-trouble { color: var(--no); overflow-wrap: anywhere; }
 #trouble { font-size: .9rem; margin-top: .3rem; }
-#trouble:empty, #start-trouble:empty { display: none; }
+#trouble:empty, #start-trouble:empty, #roles-trouble:empty { display: none; }
 #composer { display: flex; gap: .6rem; align-items: flex-end; margin-top: .6rem; }
 #message { max-height: 35vh; overflow-y: auto; }
 #send { padding: .5rem 1rem; }
@@ -144,6 +144,7 @@ textarea { resize: none; display: block; }
 #new-seats label { display: flex; gap: .6rem; align-items: baseline; padding: .35rem 0; overflow-wrap: anywhere; }
 #new-seats input { width: auto; accent-color: var(--accent); }
 #new-seats span { color: var(--quiet); font-size: .9rem; }
+#new-roles { margin-top: .4rem; font-size: .9rem; }
 #start-button { margin-top: 1rem; padding: .6rem; }
 
 dialog { max-width: 26rem; color: var(--text); background: var(--ground); border: 1px solid var(--line);
@@ -152,6 +153,11 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
 dialog[open] { display: grid; gap: .7rem; }
 dialog h2 { font-size: 1.1rem; }
 dialog button { padding: .55rem; }
+#roles { width: 38rem; max-width: min(38rem, calc(100vw - 2rem)); }
+#roles-title { outline: 0; }
+#roles > p:not([role]) { font-size: .9rem; color: var(--quiet); }
+#role-list { display: grid; gap: .7rem; min-width: 0; }
+#role-list textarea { display: block; margin-top: .2rem; max-height: 30vh; overflow-y: auto; }
 
 @media (max-width: 64rem) { #rounds { display: none; } }
 @media (max-width: 48rem) {

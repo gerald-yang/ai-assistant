@@ -166,7 +166,7 @@ class BoardTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(menu.region.height, len(board.COMMANDS))
         self.assertLessEqual(menu.region.bottom, prompt.region.y)
         await self.pilot.press("r")
-        await self.until(lambda: self.listed() == (["/round", "/rename"], "/round"))
+        await self.until(lambda: self.listed() == (["/round", "/role", "/rename"], "/round"))
         await self.pilot.press("x")
         await self.until(lambda: self.listed() is None)
         await self.pilot.press("backspace", "backspace", "backspace")
@@ -192,7 +192,7 @@ class BoardTest(unittest.IsolatedAsyncioTestCase):
         await self.until(lambda: self.client.calls[1:] == [("/summarize", {"share": True})])
 
     async def test_a_command_that_can_take_more_is_only_filled_in(self):
-        for keys, filled in (("/d", "/done "), ("/c", "/chair "), ("/ro", "/round "), ("/re", "/rename ")):
+        for keys, filled in (("/d", "/done "), ("/c", "/chair "), ("/rou", "/round "), ("/rol", "/role "), ("/re", "/rename ")):
             await self.pilot.press(*(k if k != "/" else "slash" for k in keys), "enter")
             await self.pilot.pause(0.05)
             self.assertEqual(self.typed(), filled)
@@ -259,6 +259,21 @@ class BoardTest(unittest.IsolatedAsyncioTestCase):
                         reason="reported")
         self.assertIn("chair ♛  reports back  #2", self.text())
         self.assertIn("The chair has reported back", self.text("#hint"))
+
+    async def test_role(self):
+        await self.show(roles={"codex": "Say what you think.", "agy": "Dream.\nThen wake up."})
+        await self.type("/role")
+        self.assertIn("codex: Say what you think.\nagy: Dream.\nThen wake up.", self.text("#log Static"))
+        await self.type("/role codex")
+        self.assertEqual((self.client.calls, self.typed()), ([], "/role codex"))
+        self.app.query_one(board.Prompt).clear()
+        await self.type("/role codex Doubt it.\nAll  of it.")
+        await self.type("/role codex default")
+        await self.until(lambda: self.client.calls == [
+            ("/role", {"seat": "codex", "role": "Doubt it.\nAll  of it."}), ("/role", {"seat": "codex", "role": None})])
+        self.client.refuse = "no seat 'gpt'"
+        await self.type("/role gpt Doubt it.")
+        await self.until(lambda: self.typed() == "/role gpt Doubt it.")
 
     async def test_a_refused_request_for_the_chair_comes_back(self):
         self.client.refuse = "the models are still discussing"

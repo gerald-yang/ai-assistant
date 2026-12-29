@@ -225,7 +225,9 @@ class Web(test_server.Server):
         self.new(seats=["codex"])
         options = self.call("GET", "/options")
         self.assertEqual(options["folders"], [str(self.home)])
-        self.assertIn({"name": "agy", "model": "gemini-4-neon", "effort": "high"}, options["seats"])
+        [agy] = [s for s in options["seats"] if s["name"] == "agy"]
+        self.assertEqual((agy["model"], agy["effort"]), ("gemini-4-neon", "high"))
+        self.assertIn("Say what you think", agy["role"])
         self.assertNotIn("chair", [s["name"] for s in options["seats"]])
 
     def test_page(self):

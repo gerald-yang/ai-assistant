@@ -46,6 +46,7 @@ class NewSession(BaseModel):
     topic: str = ""
     seats: list[str] | None = None
     space: str | None = None  # a Herdr space's id; none: a new space
+    roles: dict[str, str] = {}  # of seats that don't have the config's
 
 
 class Rename(BaseModel):
@@ -54,6 +55,11 @@ class Rename(BaseModel):
 
 class NewMessage(BaseModel):
     text: str
+
+
+class Role(BaseModel):
+    seat: str
+    role: str | None = None  # none: the config's
 
 
 class SummaryRequest(BaseModel):
@@ -134,9 +140,15 @@ class Board:
         members = [self.settings.chair, *seats]
         for member in members:
             launch.check(member)
+        for name, role in new.roles.items():
+            if name not in {s.name for s in seats}:
+                raise BoardError(f"no seat {name!r} to give a role to")
+            Run.checked(role)
         session = Session.create([s.name for s in seats], folder, new.topic.strip(),
                                  getpass.getuser(), self.settings.chair.name)
         live = self.run(session, members, new.space)
+        for name, role in new.roles.items():
+            live.run.set_role(name, role)
         if new.topic.strip():
             live.run.say(new.topic)
         live.publish()
@@ -336,7 +348,7 @@ def create_app(board, token, urls):
         """What a new session can be started with."""
         recent = sorted(Session.all(), key=lambda s: s.info["created"], reverse=True)
         folders = dict.fromkeys(s.info["folder"] for s in recent)
-        return {"seats": [{"name": s.name, "model": s.model, "effort": launch.effort(s)}
+        return {"seats": [{"name": s.name, "model": s.model, "effort": launch.effort(s), "role": s.role}
                           for s in board.settings.seats],
                 "folders": [f for f in folders if Path(f).is_dir()][:20]}
 
@@ -384,6 +396,14 @@ def create_app(board, token, urls):
         entry = live.run.ask_chair(message.text)
         live.publish()
         return entry
+
+    @api.post("/sessions/{session_id}/role")
+    async def set_role(session_id: str, wanted: Role):
+        """Give a seat a role in this session. It's told when it's next woken."""
+        live = board.get(session_id)
+        live.run.set_role(wanted.seat, wanted.role)
+        live.publish()
+        return live.snapshot()
 
     @api.post("/sessions/{session_id}/stop")
     async def stop(session_id: str):

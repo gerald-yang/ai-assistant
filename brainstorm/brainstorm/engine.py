@@ -71,7 +71,7 @@ class Run:
         self.seats = session.info["seats"]
         self.chair = session.info["chair"]
         self.output_dir = output_dir
-        self.roles = roles or {}  # what each seat is told about its part
+        self.roles = roles or {}  # what the config says about each seat's part
         self.log = LogWriter(session)
 
         self.state = "waiting"
@@ -87,11 +87,16 @@ class Run:
         self.unheard = False  # the person said something to everyone meanwhile
         self.briefed = set()
         self.known = set(session.info.get("briefed", []))  # by an earlier server
-        self.resumed = bool(self.log.entries)
+        self.told = dict(session.info.get("told_roles", {}))  # the role each seat knows of
+        self.resumed = self._begun()
         if self.resumed:
             self._recall()
         for name in [self.chair, *self.seats]:
             driver.open(name)
+
+    def _begun(self):
+        """Whether there is a topic: a role can be set before that."""
+        return any(e["from"] != SYSTEM for e in self.log.entries)
 
     def close(self):
         self.driver.close()
@@ -136,7 +141,7 @@ class Run:
     def ask_chair(self, text):
         """Have the chair alone do something. The seats aren't woken for it."""
         self._not_finishing()
-        if not self.log.entries:
+        if not self._begun():
             raise BoardError("post a topic first")
         if self.phase in ("seats", "chair"):
             raise BoardError("the models are still discussing; wait until they're done, or stop them first")
@@ -146,13 +151,34 @@ class Run:
         self.session.update(state=self.state, reason=None)
         return entry
 
+    def role(self, name):
+        return self.session.info.get("own_roles", {}).get(name, self.roles.get(name, ""))
+
+    def set_role(self, name, role=None):
+        """Give a seat a role for this session, or the config's again. It hears of it when it's next woken."""
+        self._not_finishing()
+        if name == self.chair:
+            raise BoardError("the chair can't have a role: it moderates")
+        if name not in self.seats:
+            raise BoardError(f"no seat {name!r} here; seats: {', '.join(self.seats)}")
+        own = {n: r for n, r in self.session.info.get("own_roles", {}).items() if n != name}
+        if role is not None:
+            own[name] = self.checked(role)
+        self.session.update(own_roles=own)
+        self._note(f"{name}'s role from its next turn on{'' if name in own else " is the config's again"}: "
+                   + (" ".join(self.role(name).split()) or "none"))
+
     def _post(self, text, **fields):
+        return self.log.append(HUMAN, self.checked(text), **fields)
+
+    @staticmethod
+    def checked(text):
         text = text.strip()
         if not text:
             raise BoardError("empty message")
         if len(text.encode()) > MAX_POST_BYTES:
             raise BoardError(f"message is over {MAX_POST_BYTES // 1024} KB")
-        return self.log.append(HUMAN, text, **fields)
+        return text
 
     def stop(self):
         if self.state == "waiting" and not self.summary:
@@ -168,7 +194,7 @@ class Run:
 
     def finish(self, summary=True):
         """End the brainstorm: a last summary from the chair, then the file."""
-        if not self.log.entries:
+        if not self._begun():
             raise BoardError("there is nothing to finish yet; /exit closes the board")
         if self.state == "finished" or self.state == "finishing" and summary:
             return
@@ -206,7 +232,7 @@ class Run:
     def next(self):
         """Don't wait any longer: end this round, or start another one."""
         self._not_finishing()
-        if not self.log.entries:
+        if not self._begun():
             raise BoardError("post a topic first")
         if self.phase == "task":
             raise BoardError("the chair is still working on what you asked; wait for it, or stop it first")
@@ -227,7 +253,7 @@ class Run:
 
     def summarize(self, share=False):
         self._not_finishing()
-        if not self.log.entries:
+        if not self._begun():
             raise BoardError("there is nothing to summarize yet")
         if self.summary:
             self.summary["share"] |= share
@@ -461,7 +487,7 @@ class Run:
         if name not in self.briefed and not (name in self.known and self.driver.attached(name)):
             brief = prompts.CHAIR if name == self.chair else prompts.SEAT
             others = [n for n in self.seats if n != name]
-            role = self.roles.get(name)
+            role = self.role(name)
             text = brief.format(name=name, others=", ".join(others) or "none", chair=self.chair,
                                 human=self.session.info["human"],
                                 role=prompts.ROLE.format(role=role) if role else "",
@@ -469,6 +495,11 @@ class Run:
                 self._fill(prompts.CATCH_UP, name) if self.resumed else "") + text
             self.known.add(name)
             self.session.update(briefed=sorted(self.known))
+        elif name in self.seats and self.told.get(name, self.roles.get(name, "")) != self.role(name):
+            text = prompts.NEW_ROLE.format(role=self.role(name) or "None in particular.") + text
+        if name in self.seats and self.told.get(name) != self.role(name):
+            self.told[name] = self.role(name)
+            self.session.update(told_roles=self.told)
         self.briefed.add(name)
         self.driver.wake(name, text)
 
@@ -525,6 +556,7 @@ class Run:
             "state": self.state, "reason": self.reason, "phase": self.phase,
             "round": self.round, "round_limit": self.limit,
             "seats": [member(self.chair, "chair"), *(member(n, "seat") for n in self.seats)],
+            "roles": {n: self.role(n) for n in self.seats},
             "proposal": self.proposal and {**self.proposal, "votes": dict(self.proposal["votes"])},
             "summary_pending": self.summary is not None,
             "last_seq": len(self.log.entries),

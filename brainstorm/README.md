@@ -20,6 +20,7 @@ This tab is now called "chat board". Beside it open a tab "chair", and a tab "se
 | `/summarize` | A summary for you. `/summarize share` sends it to the models too |
 | `/done` | Finish. The chair writes a summary, and it goes into a file above the whole discussion. `/done nosummary` skips the summary |
 | `/round 3` | Go to the start of round 3. `/round list` shows them all, and goes back to the end |
+| `/role codex Doubt everything` | Give one model a role for this brainstorm, before the first topic or later. It counts from the model's next turn. `/role codex default` goes back to the config's, and `/role` shows them all |
 | `/rename New title` | Change the title, for instance when the first message was long. The discussion isn't affected |
 | Alt+Shift+J, Alt+Shift+K | Scroll the chat down or up. Herdr swaps panes with them unless its `keys.json` leaves them to terminals, as `herdr/keys.json` here does |
 | Ctrl+G | Open the tab of a model that needs you |
@@ -55,6 +56,7 @@ This opens the board in your browser, and shows the address and a QR code for yo
 
 - Enter sends and Shift+Enter starts a new line; on a phone Enter starts a new line and the button sends. The terminal board's commands, like `/summarize share`, work in the message box too.
 - Click or tap the title to change it.
+- "Roles…" shows each model's role in a box to change it. It's in the form for a new brainstorm too, for the first round.
 - The rounds are listed on the right, if the window is wide enough. Click one to go to it. On a phone, send `/round list` and tap one.
 - A session started here opens its models in a Herdr space of its own. If a model needs you, for instance to sign in, the page says so, but you answer in its Herdr tab.
 
@@ -101,11 +103,13 @@ curl -H "$auth" --json '{"folder": "'$PWD'", "topic": "How should we cache X?"}'
 curl -H "$auth" -N $api/sessions/ID/events          # follow it live
 curl -H "$auth" --json '{"text": "hello"}' $api/sessions/ID/messages
 curl -H "$auth" --json '{"text": "apply P1"}' $api/sessions/ID/chair
+curl -H "$auth" --json '{"seat": "codex", "role": "Doubt everything"}' $api/sessions/ID/role
 curl -H "$auth" -X POST $api/sessions/ID/stop       # or next, summarize, finish, kill, resume
 curl -H "$auth" $api/sessions/ID/export             # the final file's text, at any time
 ```
 
 - **chair** wakes only the chair, to do something. `turn_timeout` doesn't apply; **stop** ends it.
+- **role** sets a seat's role from its next turn on. Without `role`, it's the config's again.
 - **stop** interrupts every model; nobody is woken until you speak.
 - **next** stops waiting: it ends the current round, or starts another one.
 - **summarize** asks the chair for a summary only you see. `{"share": true}` sends it to the models too.
@@ -127,11 +131,11 @@ argv = ["codex"]
 role = "You are the skeptic: look for what could go wrong, and say what would convince you. Stay under 500 words."
 ```
 
-A model is told its role once, when it's first woken. So after a change, restart the server; new brainstorms have the new role, and in a resumed one only models that had to start again. How to use the board, and to change nothing on the computer unless you ask, is told to every model whatever its role. The chair always moderates.
+After a change, restart the server. New brainstorms have the new role, and so do resumed ones from a model's next turn on. For a single brainstorm, `/role` on the board sets it without the config. How to use the board, and to change nothing on the computer unless you ask, is told to every model whatever its role. The chair always moderates.
 
 ## Models
 
-A session opens a Herdr space with a tab for the chair and one for the seats, without taking you away from what you're looking at. `{"space": "sp…"}` puts the tabs in an existing space instead, and `{"seats": ["codex", "agy"]}` picks seats.
+A session opens a Herdr space with a tab for the chair and one for the seats, without taking you away from what you're looking at. `{"space": "sp…"}` puts the tabs in an existing space instead, `{"seats": ["codex", "agy"]}` picks seats, and `{"roles": {"codex": "Doubt everything"}}` gives them roles.
 
 If a model needs you all the same, for instance to sign in, its state is `blocked` and its tab shows the question. The round waits for it, up to `turn_timeout`.
 
