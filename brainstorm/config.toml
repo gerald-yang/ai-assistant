@@ -44,8 +44,8 @@ model  = "gemini-4-neon"
 effort = "high"
 argv   = ["agy"]
 
-[[seat]]
-name   = "opencode"
-model  = "openrouter/qwen/qwen4-35b-a3b"
-effort = "high"
-argv   = ["opencode"]
+#[[seat]]
+#name   = "opencode"
+#model  = "openrouter/qwen/qwen4-35b-a3b"
+#effort = "high"
+#argv   = ["opencode"]

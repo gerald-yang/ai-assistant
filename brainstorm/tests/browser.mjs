@@ -330,7 +330,7 @@ try {
   await tapInto("summarize");
   await check("a summary only for me", `${text("entries")}.includes("only you saw this")`);
   await goTo("#/new");
-  await check("the form offers the seats and the last folder", `document.querySelectorAll("#new-seats input:checked").length === 4
+  await check("the form offers the seats and the last folder", `document.querySelectorAll("#new-seats input:checked").length === 3
     && document.getElementById("new-folder").value.length > 1`);
   await shot("new");
   await goTo(`#/s/${given.running}`);
@@ -338,19 +338,19 @@ try {
 
   // Starting, finishing, resuming.
   await goTo("#/new");
-  await check("the form is back", `${visible("start")} && document.querySelectorAll("#new-seats input").length === 4`);
+  await check("the form is back", `${visible("start")} && document.querySelectorAll("#new-seats input").length === 3`);
   await tapInto("start-button");
   await check("a topic is needed", `${text("start-trouble")}.includes("topic")`);
   await tapInto("new-topic");
   await send("Input.insertText", { text: "Started on the web" });
   await page(`(() => { const folder = document.getElementById("new-folder"); window.good = folder.value;
-    folder.value = "/no/such/folder"; document.querySelector("#new-seats input[value=opencode]").click(); })()`);
+    folder.value = "/no/such/folder"; document.querySelector("#new-seats input[value=claude]").click(); })()`);
   await tapInto("start-button");
   await check("a wrong folder is explained", `${text("start-trouble")}.includes("no folder")`);
   await page(`document.getElementById("new-folder").value = window.good`);
   await tapInto("start-button");
   await check("a session starts", `${text("topic")} === "Started on the web" && !${visible("start")}
-    && ${text("seats")}.includes("agy") && !${text("seats")}.includes("opencode")`);
+    && ${text("seats")}.includes("agy") && !${text("seats")}.includes("claude")`);
   await check("it is discussed", `${text("entries")}.includes("what codex thinks in round 1")`);
   await tapInto("done");
   await check("finishing asks first", `document.getElementById("finish").open`);

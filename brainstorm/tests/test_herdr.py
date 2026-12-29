@@ -23,7 +23,9 @@ class Case(unittest.TestCase):
         env = mock.patch.dict(os.environ, {"BRAINSTORM_HOME": tmp.name, "BRAINSTORM_CONFIG": "/none"})
         env.start()
         self.addCleanup(env.stop)
-        self.members = [config.load().chair, *config.load().seats]
+        # opencode isn't seated by default, but it can be.
+        self.members = [config.load().chair, *config.load().seats,
+                        Member("opencode", ("opencode",), "high", "openrouter/qwen/qwen4-35b-a3b")]
         self.session = Session.create([m.name for m in self.members[1:]], tmp.name, "Cache X?")
 
 

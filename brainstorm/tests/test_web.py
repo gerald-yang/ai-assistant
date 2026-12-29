@@ -225,7 +225,7 @@ class Web(test_server.Server):
         self.new(seats=["codex"])
         options = self.call("GET", "/options")
         self.assertEqual(options["folders"], [str(self.home)])
-        self.assertIn({"name": "opencode", "model": "openrouter/qwen/qwen4-35b-a3b", "effort": "high"}, options["seats"])
+        self.assertIn({"name": "agy", "model": "gemini-4-neon", "effort": "high"}, options["seats"])
         self.assertNotIn("chair", [s["name"] for s in options["seats"]])
 
     def test_page(self):

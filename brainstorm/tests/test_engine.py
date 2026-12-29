@@ -740,9 +740,9 @@ class Settings(Case):
     def test_shipped(self):
         c = self.load("")
         self.assertEqual([c.chair.name, *(s.name for s in c.seats)],
-                         ["chair", "claude", "codex", "agy", "opencode"])
+                         ["chair", "claude", "codex", "agy"])
         self.assertEqual({s.effort for s in (c.chair, *c.seats)}, {"high"})
-        self.assertEqual(c.seats[-1].model, "openrouter/qwen/qwen4-35b-a3b")
+        self.assertEqual(c.seats[-1].model, "gemini-4-neon")
 
     def test_own(self):
         c = self.load('max_rounds = 2\n[[seat]]\nname = "x"\nargv = ["x"]')

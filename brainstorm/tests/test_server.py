@@ -91,7 +91,7 @@ class Server(unittest.TestCase):
         session = self.new(topic="How should we cache X?")
         path = f"/sessions/{session['id']}"
         self.assertEqual([(s["name"], s["effort"]) for s in session["seats"]],
-                         [(n, "high") for n in ("chair", "claude", "codex", "agy", "opencode")])
+                         [(n, "high") for n in ("chair", "claude", "codex", "agy")])
         events = self.follow(path + "/events", lambda e: e["event"] == "status"
                              and e["data"]["state"] == "waiting")
         self.assertEqual(events[-1]["data"]["reason"], "concluded")
