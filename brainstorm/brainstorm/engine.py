@@ -82,7 +82,6 @@ class Run:
         self.turns = {}
         self.proposal = None  # the latest one, open or not
         self.chair_turn = None
-        self.summary = None  # {"share": bool} while one is wanted
         self.asked = []  # the entries with something for the chair alone to do
         self.unheard = False  # the person said something to everyone meanwhile
         self.briefed = set()
@@ -181,16 +180,12 @@ class Run:
         return text
 
     def stop(self):
-        if self.state == "waiting" and not self.summary:
+        if self.state == "waiting":
             return
         for name in [*self.seats, self.chair]:
             self._interrupt(name)
-        if self.summary:
-            self._note("the summary was stopped")
-        self.summary = self.chair_turn = None
-        if self.state != "waiting":
-            self._reveal()
-            self._pause("stopped")
+        self._reveal()
+        self._pause("stopped")
 
     def finish(self, summary=True):
         """End the brainstorm: a last summary from the chair, then the file."""
@@ -203,7 +198,7 @@ class Run:
         self._reveal()
         for path, _ in self.log.waiting(self.chair):
             self.log.set_aside(path)  # not the final summary, whatever it is
-        self.summary = self.chair_turn = None
+        self.chair_turn = None
         self.phase, self.turns = None, {}
         if self.proposal and self.proposal["result"] == "open":
             self.proposal["result"] = "dropped"
@@ -245,24 +240,14 @@ class Run:
                     self._interrupt(name)
             self._end_round()
         else:
-            if self.chair_turn and self.chair_turn.job == "decide":
+            if self.chair_turn:
                 self._interrupt(self.chair)
                 self.chair_turn = None
             self.limit = max(self.limit, self.round + 1)
             self._new_round()
 
-    def summarize(self, share=False):
-        self._not_finishing()
-        if not self._begun():
-            raise BoardError("there is nothing to summarize yet")
-        if self.summary:
-            self.summary["share"] |= share
-        else:
-            self.summary = {"share": share}
-
     def fail(self, why):
         """Something broke in here. Leave the session usable."""
-        self.summary = self.chair_turn = None
         self._pause("error", why)
 
     # What the clock does
@@ -335,15 +320,13 @@ class Run:
         status = self.driver.state(self.chair)
         for path, post in self.log.waiting(self.chair):
             if self.state == "finishing":
-                # An answer to an earlier request can still turn up.
+                # One from before a stop can still turn up.
                 if post["kind"] == "summary" and self.chair_turn and self.chair_turn.woken:
                     self.log.take(self.chair, path, post, to="human", final=True)
                     self.chair_turn = None
                     self._write_file()
                     return
                 self.log.set_aside(path)
-            elif post["kind"] == "summary" and self.summary:
-                self._take_summary(path, post)
             elif post["kind"] == "report":
                 # Also a late one: it says what was changed.
                 self.log.take(self.chair, path, post)
@@ -355,24 +338,17 @@ class Run:
                 self.log.set_aside(path)  # too late, or not asked for
 
         if self.chair_turn is None:
-            job = ("final" if self.state == "finishing" else "summary" if self.summary
-                   else "decide" if self.phase == "chair"
+            job = ("final" if self.state == "finishing" else "decide" if self.phase == "chair"
                    else "task" if self.phase == "task" else None)
             if job is None:
                 return
             self.chair_turn = Turn(job, self.clock())
         turn = self.chair_turn
-        prompt = {"final": self._final_prompt, "summary": self._summary_prompt,
-                  "decide": self._decide_prompt, "task": self._task_prompt}[turn.job]
+        prompt = {"final": self._final_prompt, "decide": self._decide_prompt,
+                  "task": self._task_prompt}[turn.job]
         if why := self._advance(self.chair, turn, status, prompt):
-            self.chair_turn = None
-            if turn.job == "summary":
-                self.summary = None
-                self._note(f"no summary: the chair {_was(why)}")
-            elif turn.job == "final":
-                self._pause("error", f"no final summary: the chair {_was(why)}")
-            else:
-                self._pause("error", f"the chair {_was(why)}")
+            missing = "no final summary: " if turn.job == "final" else ""
+            self._pause("error", f"{missing}the chair {_was(why)}")
 
     def _task_done(self):
         self.chair_turn = None
@@ -422,8 +398,7 @@ class Run:
             number = self.proposal["number"] + 1 if self.proposal else 1
             fields["proposal"] = number
         self.log.take(self.chair, path, post, **fields)
-        if self.chair_turn and self.chair_turn.job == "decide":
-            self.chair_turn = None
+        self.chair_turn = None
         if post["kind"] == "ask":
             self._pause("question")
             return
@@ -436,21 +411,11 @@ class Run:
         else:
             self._new_round(vote=post["kind"] == "propose")
 
-    def _take_summary(self, path, post):
-        self.log.take(self.chair, path, post, to="all" if self.summary["share"] else "human",
-                      upto=min(self.session.seat(self.chair).cursor, len(self.log.entries)),
-                      hidden=self._hidden())
-        self.summary = None
-        if self.chair_turn and self.chair_turn.job == "summary":
-            self.chair_turn = None
-
     def _pause(self, reason, detail=""):
         if self.proposal and self.proposal["result"] == "open":
             self.proposal["result"] = "dropped"
         self.state, self.reason, self.phase, self.turns = "waiting", reason, None, {}
-        self.asked, self.unheard = [], False
-        if self.chair_turn and self.chair_turn.job in ("decide", "task"):
-            self.chair_turn = None
+        self.asked, self.unheard, self.chair_turn = [], False, None
         self._system("state", detail, state=self.state, reason=reason)
         self.session.update(state=self.state, reason=reason)
 
@@ -459,9 +424,6 @@ class Run:
 
     def _blind(self):
         return self.phase == "seats" and self.round == 1
-
-    def _hidden(self):
-        return sum(len(self.log.waiting(n)) for n in self.seats) if self._blind() else 0
 
     def _reveal(self):
         for name in self.seats:
@@ -516,9 +478,6 @@ class Run:
             return self._fill(prompts.VOTE, name, proposal=self.proposal["number"])
         return self._fill(prompts.ROUND, name) + (prompts.BLIND if self._blind() else "")
 
-    def _summary_prompt(self, name):
-        return self._fill(prompts.SUMMARY, name) + (prompts.SUMMARY_BLIND if self._blind() else "")
-
     def _final_prompt(self, name):
         return self._fill(prompts.FINAL, name)
 
@@ -558,7 +517,6 @@ class Run:
             "seats": [member(self.chair, "chair"), *(member(n, "seat") for n in self.seats)],
             "roles": {n: self.role(n) for n in self.seats},
             "proposal": self.proposal and {**self.proposal, "votes": dict(self.proposal["votes"])},
-            "summary_pending": self.summary is not None,
             "last_seq": len(self.log.entries),
         }
 

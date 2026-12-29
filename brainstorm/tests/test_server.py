@@ -105,11 +105,6 @@ class Server(unittest.TestCase):
                             headers={"Last-Event-ID": "3"})
         self.assertEqual([e["data"] for e in again[:-1]], entries[3:])
 
-        self.assertTrue(self.call("POST", path + "/summarize")["summary_pending"])
-        summary = self.follow(path + f"/events?after={len(entries)}",
-                              lambda e: e["event"] == "entry")[-1]["data"]
-        self.assertEqual((summary["kind"], summary["to"]), ("summary", "human"))
-
     def test_stop_post_and_next(self):
         path = f"/sessions/{self.new(seats=['codex', 'claude'])['id']}"
         self.assertEqual(self.status_of("POST", path + "/next"), 409)

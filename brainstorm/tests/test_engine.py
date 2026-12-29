@@ -464,16 +464,6 @@ class ForTheChair(Case):
         self.tick()
         self.assertEqual(self.woken(), [])
 
-    def test_a_summary_comes_after_it(self):
-        self.ask()
-        self.run_.summarize()
-        self.tick()
-        self.assertEqual(self.woken(), ["chair"])
-        self.answer("chair", "applied", "report")
-        self.tick()
-        self.assertEqual((self.woken(), self.where()), (["chair"], ("waiting", "reported")))
-        self.assertIn("asked for a summary", self.last_text["chair"])
-
     def test_the_file_says_who_was_asked(self):
         self.ask()
         self.answer("chair", "applied", "report")
@@ -483,64 +473,6 @@ class ForTheChair(Case):
         self.assertIn("**gerald** · asks chair · ", text)
         self.assertIn("**chair** · reports back · ", text)
         self.assertIn("*Paused: the chair reported back*", text)
-
-
-class Summaries(Case):
-    def last(self):
-        return [e for e in self.run_.log.entries if e["kind"] == "summary"][-1]
-
-    def test_during_the_blind_round(self):
-        self.start()
-        self.answer("claude", "secret idea")
-        self.tick()
-        self.woken()
-        self.run_.summarize()
-        self.tick()
-        self.assertEqual(self.woken(), ["chair"])
-        self.assertIn("stay hidden", self.last_text["chair"])
-        seat = self.session.seat("chair")
-        seat.mark_read(seat.unread()[1])
-        self.answer("chair", "so far: a topic", "summary")
-        self.tick()
-        entry = self.last()
-        self.assertEqual((entry["to"], entry["upto"], entry["hidden"]), ("human", 2, 1))
-        self.assertEqual(self.where(), ("discussing", "seats"))
-        self.assertNotIn("summary", [e["kind"] for e in self.session.seat("codex").history()[0]])
-
-    def test_shared_and_while_paused(self):
-        self.start()
-        self.run_.stop()
-        self.woken()
-        self.run_.summarize()
-        self.run_.summarize(share=True)
-        self.tick()
-        self.assertEqual(self.woken(), ["chair"])
-        self.answer("chair", "all of it", "summary")
-        self.tick()
-        self.assertEqual((self.last()["to"], self.where()), ("all", ("waiting", "stopped")))
-
-    def test_waits_for_the_chairs_current_turn(self):
-        self.start()
-        self.all_answer()
-        self.woken()
-        self.run_.summarize()
-        self.tick()
-        self.assertEqual(self.woken(), [])
-        self.answer("chair", "go on", "continue")
-        self.tick()
-        self.assertIn("chair", self.woken())
-        self.assertIn("asked for a summary", self.last_text["chair"])
-
-    def test_failure_does_not_pause_the_discussion(self):
-        self.start()
-        self.run_.summarize()
-        self.tick()
-        self.driver.states["chair"] = Status("error", "rate limit")
-        self.tick()
-        self.assertEqual(self.run_.log.entries[-1]["text"],
-                         "no summary: the chair hit an error: rate limit")
-        self.assertEqual(self.where(), ("discussing", "seats"))
-        self.assertIsNone(self.run_.summary)
 
 
 class Finishing(Case):
@@ -579,12 +511,9 @@ class Finishing(Case):
     def test_done_in_the_middle_of_a_round(self):
         self.start()
         self.answer("claude", "held back")
-        self.run_.summarize()
-        self.tick()
-        self.answer("chair", "an interim one", "summary")
         self.run_.finish()
         self.assertEqual(sorted(self.driver.interrupts), ["agy", "codex"])
-        self.answer("chair", "also interim, and late", "summary")
+        self.answer("chair", "nobody asked for it yet", "summary")
         self.tick()
         self.assertEqual(self.run_.state, "finishing")
         self.answer("chair", "the final one", "summary")
@@ -763,7 +692,7 @@ class Roles(Case):
                          ("human", "codex's role from its next turn on: Doubt {it}. All of it."))
         # That isn't a topic yet.
         self.assertEqual(self.where(), ("waiting", "topic"))
-        for too_early in (self.run_.next, self.run_.summarize, self.run_.finish, lambda: self.run_.ask_chair("x")):
+        for too_early in (self.run_.next, self.run_.finish, lambda: self.run_.ask_chair("x")):
             self.assertRaises(BoardError, too_early)
         self.start()
         self.woken()
@@ -816,8 +745,7 @@ class Prompts(Case):
         env = {**os.environ, "PATH": f"{cli}:{os.environ['PATH']}"}
         seen = []
         for name, prompt in [("codex", self.run_._round_prompt), ("chair", self.run_._decide_prompt),
-                             ("chair", self.run_._summary_prompt), ("chair", self.run_._final_prompt),
-                             ("chair", self.run_._task_prompt),
+                             ("chair", self.run_._final_prompt), ("chair", self.run_._task_prompt),
                              ("codex", lambda name: self.run_._fill(prompts.CATCH_UP, name))]:
             text = prompt(name)
             self.run_.proposal["result"] = "dropped"
@@ -830,7 +758,7 @@ class Prompts(Case):
                 seen.append(command.split()[1])
         self.assertEqual(seen, ["read", "vote", "read", "post", "post",
                                 "read", "continue", "propose", "ask-human", "read", "summary",
-                                "read", "summary", "read", "report", "read"])
+                                "read", "report", "read"])
         self.assertEqual([p["kind"] for _, p in self.run_.log.waiting("codex")],
                          ["vote", "message", "pass"])
 

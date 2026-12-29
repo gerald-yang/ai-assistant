@@ -27,8 +27,6 @@ const HINTS = {
 const COMMANDS = {
   "/stop": ["/stop"],
   "/next": ["/next"],
-  "/summarize": ["/summarize", { share: false }],
-  "/summarize share": ["/summarize", { share: true }],
   "/done": ["/finish", { summary: true }],
   "/done nosummary": ["/finish", { summary: false }],
 };
@@ -36,7 +34,6 @@ const HELP = {
   "/stop": "stop everyone; nobody goes on until you speak",
   "/next": "don't wait any longer: end this round, or start another",
   "/chair": "/chair Do this: only the chair is woken, for instance to make the changes you agreed on",
-  "/summarize": "a summary for you; /summarize share sends it to the models too",
   "/done": "finish: the chair's summary and the whole chat go into a file; /done nosummary skips the summary",
   "/round": "/round 3 goes to the start of round 3; /round list shows them all",
   "/role": "/role codex Doubt everything: codex's role from its next turn on; /role codex default undoes it; "
@@ -359,7 +356,6 @@ const board = {
     else if (!s.running) this.hint("This session isn't running. Resume it to go on.");
     else if (blocked.length) this.hint(`${blocked.join(", ")} needs you, in its Herdr tab.`, "you");
     else if (s.state === "finishing") this.hint("The chair is writing the final summary…");
-    else if (s.summary_pending) this.hint("The chair is writing a summary…");
     else if (s.state === "waiting") this.hint(HINTS[s.reason] ?? "");
     else if (s.phase === "task") this.hint("Only the chair is working. /chair adds to it.");
     else this.hint("");
@@ -372,10 +368,9 @@ const board = {
     const finishing = s.state === "finishing";
     $("composer").hidden = !s.running || finishing;
     $("message").placeholder = s.reason === "topic" ? "What should they discuss?" : "Message, or /help";
-    $("stop").hidden = !s.running || (s.state === "waiting" && !s.summary_pending);
+    $("stop").hidden = !s.running || s.state === "waiting";
     $("next").hidden = !begun || finishing || s.phase === "task";
     $("next").textContent = s.phase === "seats" ? "End this round" : "Another round";
-    $("summarize").hidden = !begun || finishing || s.summary_pending;
     $("done").hidden = !begun || finishing;
     $("set-roles").hidden = !s.running || finishing || !s.roles;
     $("resume").hidden = s.running || s.state === "finished";
@@ -502,6 +497,7 @@ function label(e) {
   const proposal = `P${e.proposal}`;
   if (e.kind === "summary") {
     if (e.final) return "final summary";
+    // Asked for during the discussion; older versions could.
     const hidden = e.hidden ? `, ${e.hidden} answers still hidden` : "";
     return `summary up to #${e.upto}${hidden}${e.to === "all" ? "" : ", only you saw this"}`;
   }
@@ -614,7 +610,6 @@ function button(id, action) {
 
 button("stop", () => board.act("/stop"));
 button("next", () => board.act("/next"));
-button("summarize", () => board.act("/summarize", { share: false }));
 button("resume", async () => {
   if (await board.act("/resume")) board.load();
 });

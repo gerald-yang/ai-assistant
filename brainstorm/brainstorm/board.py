@@ -37,7 +37,6 @@ COMMANDS = {
     "/stop": "stop everyone; nobody goes on until you speak",
     "/next": "don't wait any longer: end this round, or start another",
     "/chair": "/chair Do this: only the chair is woken, for instance to make the changes you agreed on",
-    "/summarize": "a summary for you; /summarize share sends it to the models too",
     "/done": "finish: the chair's summary and the whole chat go into a file; "
              "/done nosummary skips the summary",
     "/round": "/round 3 goes to the start of round 3; /round list shows them all",
@@ -47,7 +46,7 @@ COMMANDS = {
     "/help": "this list",
     "/exit": "close the board; the discussion carries on",
 }
-OPTIONS = {"/summarize": "share", "/done": "nosummary"}
+OPTIONS = {"/done": "nosummary"}
 TAKE_MORE = {"/chair", "/round", "/role", "/rename", *OPTIONS}
 WAITING = {
     "topic": "Type a topic to start.",
@@ -317,8 +316,6 @@ class Board(App):
             hint = Text("Only the chair is working. /chair adds to it · Esc twice stops it")
         else:
             hint = Text("Enter sends · Shift+Enter new line · Esc twice stops")
-        if s.get("summary_pending"):
-            hint.append("  The chair is writing a summary…")
         self.query_one("#hint", Static).update(hint)
 
     def show_seats(self, lit=True):
@@ -424,8 +421,6 @@ class Board(App):
             self.tell(lines)
         elif word == "/exit":
             self.exit()
-        elif word == "/summarize":
-            self.send("/summarize", {"share": bool(rest)})
         elif word == "/done":
             self.send("/finish", {"summary": not rest})
         else:
@@ -494,8 +489,7 @@ class Board(App):
         if menu.display:
             menu.display = False
             return
-        busy = self.session.get("state") in ("discussing", "finishing") or self.session.get("summary_pending")
-        if not busy:
+        if self.session.get("state") not in ("discussing", "finishing"):
             return
         if time.monotonic() - self.escaped < 2:
             self.escaped = 0

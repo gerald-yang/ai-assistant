@@ -67,23 +67,6 @@ the question, with the options and who favours them
 EOF
 """
 
-SUMMARY = """\
-{human} asked for a summary of the discussion so far. Read what's new:
-""" + READ + """\
-Then write it, naming who holds which view:
-brainstorm summary {who} <<'EOF'
-Topic and current proposal
-Agreed
-Disputed
-Open questions, including any for {human}
-EOF
-This doesn't end or steer the discussion.
-"""
-
-SUMMARY_BLIND = """
-The first round is still going, and its answers stay hidden until all are in. Say that, and not that nobody has posted.
-"""
-
 FINAL = """
 {human} has ended the brainstorm. Write its final summary, for someone who wasn't there. Read what's new:
 """ + READ + """\

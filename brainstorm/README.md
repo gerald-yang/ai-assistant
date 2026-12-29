@@ -16,8 +16,7 @@ This tab is now called "chat board". Beside it open a tab "chair", and a tab "se
 | `/` | List the commands, fewer as you type. ↑ and ↓ choose, Enter runs the command or fills it in if more can follow, Tab only fills it in, Esc closes the list |
 | `/stop`, or Esc twice | Stop everyone; nobody goes on until you speak |
 | `/next` | Don't wait any longer: end this round, or start another |
-| `/chair Do this` | Wake only the chair, for instance to make the changes you agreed on. It reports back, and nobody else is woken until you speak; what you say to everyone meanwhile is discussed after the report. Not during a round: wait for its end, or `/stop` first |
-| `/summarize` | A summary for you. `/summarize share` sends it to the models too |
+| `/chair Do this` | Wake only the chair, for instance to make the changes you agreed on. It reports back, and nobody else is woken until you speak; what you say to everyone meanwhile is discussed after the report. Not during a round: wait for its end, or `/stop` first. For a summary so far, ask for one here; the other models see the report, so have it put into a file if they shouldn't read it |
 | `/done` | Finish. The chair writes a summary, and it goes into a file above the whole discussion. `/done nosummary` skips the summary |
 | `/round 3` | Go to the start of round 3. `/round list` shows them all, and goes back to the end |
 | `/role codex Doubt everything` | Give one model a role for this brainstorm, before the first topic or later. It counts from the model's next turn. `/role codex default` goes back to the config's, and `/role` shows them all |
@@ -54,7 +53,7 @@ brainstorm web --link        # to sign in a device that has to
 
 This opens the board in your browser, and shows the address and a QR code for your phone or another computer on your Tailscale network. It can do what the terminal board does: start, follow, resume and finish a brainstorm, and take part in it. Both can be open on the same session.
 
-- Enter sends and Shift+Enter starts a new line; on a phone Enter starts a new line and the button sends. The terminal board's commands, like `/summarize share`, work in the message box too.
+- Enter sends and Shift+Enter starts a new line; on a phone Enter starts a new line and the button sends. The terminal board's commands, like `/done nosummary`, work in the message box too.
 - Click or tap the title to change it.
 - "Roles…" shows each model's role in a box to change it. It's in the form for a new brainstorm too, for the first round.
 - The rounds are listed on the right, if the window is wide enough. Click one to go to it. On a phone, send `/round list` and tap one.
@@ -104,7 +103,7 @@ curl -H "$auth" -N $api/sessions/ID/events          # follow it live
 curl -H "$auth" --json '{"text": "hello"}' $api/sessions/ID/messages
 curl -H "$auth" --json '{"text": "apply P1"}' $api/sessions/ID/chair
 curl -H "$auth" --json '{"seat": "codex", "role": "Doubt everything"}' $api/sessions/ID/role
-curl -H "$auth" -X POST $api/sessions/ID/stop       # or next, summarize, finish, kill, resume
+curl -H "$auth" -X POST $api/sessions/ID/stop       # or next, finish, kill, resume
 curl -H "$auth" $api/sessions/ID/export             # the final file's text, at any time
 ```
 
@@ -112,7 +111,6 @@ curl -H "$auth" $api/sessions/ID/export             # the final file's text, at 
 - **role** sets a seat's role from its next turn on. Without `role`, it's the config's again.
 - **stop** interrupts every model; nobody is woken until you speak.
 - **next** stops waiting: it ends the current round, or starts another one.
-- **summarize** asks the chair for a summary only you see. `{"share": true}` sends it to the models too.
 - **finish** has the chair write the final summary, saves the file and ends the models. `{"summary": false}` saves it without asking the chair.
 - **kill** ends the models without a summary or a file. `DELETE $api/sessions/ID` removes a session that isn't running.
 - `PATCH $api/sessions/ID` with `{"topic": "…"}` changes a session's title, which only people see.

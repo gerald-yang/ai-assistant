@@ -28,7 +28,7 @@ listen = ["tailscale:8020"]
 #   "always"  all of them
 sign_in = "never"
 
-# Moderates and writes summaries. Doesn't vote: Claude's opinion is its seat's.
+# Moderates and writes the final summary. Doesn't vote: Claude's opinion is its seat's.
 [chair]
 name   = "chair"
 model  = "claude-opus-5-6"

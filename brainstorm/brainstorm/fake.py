@@ -66,8 +66,6 @@ class FakeDriver:
             number = int((re.search(r"Round (\d+)", text) or [0, 0])[1])
             if "final summary" in text:
                 self._run("summary", name, "### Conclusion\nDo the simplest thing that works.")
-            elif "brainstorm summary" in text:
-                self._run("summary", name, "Agreed: nothing yet.\nDisputed: everything.")
             elif "brainstorm propose" in text:
                 if number % 2:
                     self._run("continue", name, "Which of these ideas would you drop?")

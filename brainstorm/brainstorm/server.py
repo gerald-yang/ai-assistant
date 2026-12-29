@@ -62,10 +62,6 @@ class Role(BaseModel):
     role: str | None = None  # none: the config's
 
 
-class SummaryRequest(BaseModel):
-    share: bool = False
-
-
 class Finish(BaseModel):
     summary: bool = True  # false: just the discussion, without asking the chair
 
@@ -416,13 +412,6 @@ def create_app(board, token, urls):
     async def next_round(session_id: str):
         live = board.get(session_id)
         live.run.next()
-        live.publish()
-        return live.snapshot()
-
-    @api.post("/sessions/{session_id}/summarize", status_code=202)
-    async def summarize(session_id: str, wanted: SummaryRequest | None = None):
-        live = board.get(session_id)
-        live.run.summarize(bool(wanted and wanted.share))
         live.publish()
         return live.snapshot()
 

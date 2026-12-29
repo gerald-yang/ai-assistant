@@ -245,6 +245,8 @@ class Web(test_server.Server):
             log = LogWriter(session)
             log.append("human", "Hostile <b>topic</b>")
             log.append("codex", HOSTILE)
+            # From before /summarize was removed.
+            log.append("chair", "so far", kind="summary", to="human", upto=2, hidden=1)
             log.close()
             session.update(state="suspended")
             # People paste whole reviews as the topic.

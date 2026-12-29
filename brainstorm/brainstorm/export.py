@@ -23,6 +23,7 @@ def label(entry, human):
     if kind == "summary":
         if entry.get("final"):
             return "final summary"
+        # Asked for during the discussion; older versions could.
         hidden = f", {entry['hidden']} answers still hidden" if entry.get("hidden") else ""
         seen = "" if entry["to"] == "all" else f", only {human} saw this"
         return f"summary up to #{entry.get('upto')}{hidden}{seen}"

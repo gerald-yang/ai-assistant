@@ -312,7 +312,7 @@ def build_parser():
         ("continue", "continue", "chair: start another round, with what to focus on"),
         ("propose", "propose", "chair: put a conclusion to the vote"),
         ("ask-human", "ask", "chair: pause and ask the human"),
-        ("summary", "summary", "chair: answer a request for a summary"),
+        ("summary", "summary", "chair: write the final summary"),
         ("report", "report", "chair: say what came of a request for it alone"),
     ]:
         command = commands.add_parser(name, parents=[seat, text], help=about)

@@ -269,8 +269,8 @@ try {
   await page(`window.before = document.querySelectorAll(".entry").length`);
   await send("Input.insertText", { text: "/help" });
   await key("Enter");
-  await check("/help lists the commands", `document.querySelector(".help").innerText.includes("/summarize share")
-    && document.querySelectorAll(".help dt").length === 9 && ${atEnd}
+  await check("/help lists the commands", `document.querySelector(".help").innerText.includes("/done nosummary")
+    && document.querySelectorAll(".help dt").length === 8 && ${atEnd}
     && document.getElementById("message").value === "" && ${text("trouble")} === ""`);
   await shot("help");
   await size(390, 780, true);
@@ -374,8 +374,6 @@ try {
   await check("and the discussion is back", `${visible("composer")} && ${text("topic")}.includes("Caching")`);
   await tapInto("message");
   await send("Input.insertText", { text: "a draft" });
-  await tapInto("summarize");
-  await check("a summary only for me", `${text("entries")}.includes("only you saw this")`);
   await goTo("#/new");
   await check("the form offers the seats and the last folder", `document.querySelectorAll("#new-seats input:checked").length === 3
     && document.getElementById("new-folder").value.length > 1`);
@@ -437,6 +435,7 @@ try {
   await check("its links are harmless", `(() => { const links = [...document.querySelectorAll("#entries a")];
     return links.length > 1 && links.every((a) => !a.hasAttribute("href") ||
       /^https?:/.test(a.getAttribute("href")) && a.rel.includes("noopener")); })()`);
+  await check("a summary from an older version", `${text("entries")}.includes("summary up to #2, 1 answers still hidden, only you saw this")`);
   await check("generics stay readable", `${text("entries")}.includes("Vec<T>")`);
   await check("wide text stays inside on a phone", `document.documentElement.scrollWidth <= 390`);
   const elsewhere = requested.filter((url) => !url.startsWith(home));

@@ -40,7 +40,6 @@ def snapshot(**changes):
                 "terminal": f"t-{name}", "effort": "high", "model": None, **more}
     return {"id": "s1", "topic": "", "human": "gerald", "running": True, "state": "waiting",
             "reason": "topic", "phase": None, "round": 0, "round_limit": 0, "proposal": None,
-            "summary_pending": False,
             "seats": [seat("chair", "chair"), seat("codex"), seat("agy", effort=None)], **changes}
 
 
@@ -129,18 +128,16 @@ class BoardTest(unittest.IsolatedAsyncioTestCase):
         await self.type(" /etc/hosts looks odd")
         await self.type("/etc/hosts looks odd")
         await self.type("/stop")
-        await self.type("/summarize share")
-        await self.type("/summarize")
         await self.type("   ")
-        await self.until(lambda: len(self.client.calls) == 7)
+        await self.until(lambda: len(self.client.calls) == 5)
         self.assertCountEqual(self.client.calls, [
             ("/messages", {"text": "first line"}), ("/messages", {"text": "two\nlines"}),
             ("/messages", {"text": "/etc/hosts looks odd"}),
             ("/messages", {"text": "/etc/hosts looks odd"}),
-            ("/stop", None), ("/summarize", {"share": True}), ("/summarize", {"share": False})])
+            ("/stop", None)])
 
     async def test_mistyped_commands_are_not_sent(self):
-        for text in ("/stopp", "/stop now", "/done now", "/summarize nosummary"):
+        for text in ("/stopp", "/stop now", "/done now", "/summarize"):
             self.app.query_one(board.Prompt).clear()
             await self.type(text)
             self.assertEqual(self.app.query_one(board.Prompt).text, text)
@@ -185,11 +182,11 @@ class BoardTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((self.typed(), self.listed()), ("", None))
         await self.pilot.press("/", "up")  # round the end
         self.assertEqual(self.listed()[1], "/exit")
-        await self.pilot.press("down", "s", "u", "tab")
-        self.assertEqual(self.typed(), "/summarize ")
-        self.assertEqual(self.listed(), (["/summarize"], "/summarize"))  # it still says how it's used
-        await self.pilot.press(*"share", "enter")
-        await self.until(lambda: self.client.calls[1:] == [("/summarize", {"share": True})])
+        await self.pilot.press("down", "d", "tab")
+        self.assertEqual(self.typed(), "/done ")
+        self.assertEqual(self.listed(), (["/done"], "/done"))  # it still says how it's used
+        await self.pilot.press(*"nosummary", "enter")
+        await self.until(lambda: self.client.calls[1:] == [("/finish", {"summary": False})])
 
     async def test_a_command_that_can_take_more_is_only_filled_in(self):
         for keys, filled in (("/d", "/done "), ("/c", "/chair "), ("/rou", "/round "), ("/rol", "/role "), ("/re", "/rename ")):
