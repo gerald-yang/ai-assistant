@@ -246,6 +246,7 @@ const board = {
     const { seats, seat_names: names } = this.session;
     const n = (names ?? seats.filter((s) => s.role === "seat").map((s) => s.name)).indexOf(name);
     if (n >= 0) node.style.setProperty("--seat", `var(--s${n % 7})`);
+    else if (name !== "human") node.classList.add("chair");
     return node;
   },
 

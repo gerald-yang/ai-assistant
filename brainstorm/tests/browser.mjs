@@ -131,6 +131,10 @@ try {
   await check("the end of the discussion is in view", `${inView("top")} && ${inView("bottom")} && ${atEnd}`);
   await check("the proposal and the votes show",
     `/proposes P1/.test(${text("entries")}) && document.querySelectorAll(".tag.yes").length > 0`);
+  await check("the chair, and only the chair, stands out", `(() => {
+    const filled = [...document.querySelectorAll("#board .name")]
+      .filter((n) => getComputedStyle(n).backgroundColor !== "rgba(0, 0, 0, 0)").map((n) => n.textContent);
+    return filled.length > 1 && filled.every((n) => n === "chair"); })()`);
   await check("the seats show their effort", `/codex\\s*high/.test(${text("seats")})`);
   await check("the list says it's waiting", `${text("session-list")}.includes("waiting for you")`);
   await shot("board");

@@ -51,6 +51,7 @@ WAITING = {
     "resumed": "The server was restarted. Say something, or /next to go on.",
 }
 COLORS = ("cyan", "magenta", "yellow", "blue", "red", "bright_cyan", "bright_magenta")
+CHAIR = "bold #1b1200 on #ff9f1c"  # filled, so that no seat's color comes close
 
 
 def markdown(text):
@@ -178,10 +179,12 @@ class Board(App):
     # What it looks like
 
     def color(self, name):
-        seats = [s["name"] for s in self.session.get("seats", []) if s["role"] == "seat"]
-        if name in seats:
-            return COLORS[seats.index(name) % len(COLORS)]
-        return "bold green" if name == "human" else "bold"
+        if name == "human":
+            return "bold green"
+        # A session that isn't running only has the names.
+        seats = self.session.get("seat_names") or [
+            s["name"] for s in self.session.get("seats", []) if s["role"] == "seat"]
+        return COLORS[seats.index(name) % len(COLORS)] if name in seats else CHAIR
 
     def widgets(self, entry):
         kind, sender, text = entry["kind"], entry["from"], clean(entry["text"])
@@ -196,9 +199,9 @@ class Board(App):
             return [Static(Text(line, "bold" if kind == "state" else ""), classes="who aside")]
 
         header = Text()
-        header.append(self.session["human"] if sender == "human" else sender, self.color(sender))
-        if any(s["name"] == sender and s["role"] == "chair" for s in self.session.get("seats", [])):
-            header.append(" ♛")
+        color = self.color(sender)
+        name = self.session["human"] if sender == "human" else sender
+        header.append(f"{name} ♛" if color == CHAIR else name, color)
         if tag := label(entry, "you"):
             header.append(f"  {tag}", {
                 "vote": "bold green" if entry.get("vote") == "yes" else "bold red",

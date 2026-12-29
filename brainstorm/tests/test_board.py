@@ -189,6 +189,12 @@ class BoardTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn(part, text)
         self.assertNotIn("\x1b", text)
 
+    async def test_everyone_has_a_color(self):
+        names = ("human", "chair", "codex", "agy")
+        self.assertEqual([self.app.color(n) for n in names], ["bold green", board.CHAIR, "cyan", "magenta"])
+        header = self.app.widgets(entry(1, "chair", "hi"))[0].content
+        self.assertEqual([(header.plain[s.start:s.end], s.style) for s in header.spans][0], ("chair ♛", board.CHAIR))
+
     async def test_seats_line(self):
         seats = snapshot()["seats"]
         seats[1] |= {"state": "working", "answer": "waiting"}
@@ -252,13 +258,14 @@ class BoardTest(unittest.IsolatedAsyncioTestCase):
         await self.show(entry(1, "human", "hi"), state="finishing", reason=None)
         self.assertIn("final summary", self.text("#hint"))
         self.client.stored = {"id": "s1", "topic": "hi", "human": "gerald", "running": False,
-                              "state": "finished", "file": "/x/hi.md"}
+                              "state": "finished", "file": "/x/hi.md", "seat_names": ["codex", "agy"]}
         self.client.entries = [
             entry(2, "chair", "### Done", kind="summary", to="human", final=True),
             entry(3, "system", kind="state", to="human", state="finished", file="/x/hi.md")]
         self.client.events.put(None)
         await self.until(lambda: "Saved to /x/hi.md" in self.text("#hint"))
-        self.assertIn("chair  final summary", self.text())
+        self.assertIn("chair ♛  final summary", self.text())
+        self.assertEqual([self.app.color(n) for n in ("codex", "agy", "chair")], ["cyan", "magenta", board.CHAIR])
 
     async def test_follows_the_end_unless_scrolled_back(self):
         await self.show(*(entry(n, "codex", f"message {n}") for n in range(1, 40)))

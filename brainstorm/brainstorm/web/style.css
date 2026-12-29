@@ -70,6 +70,7 @@ textarea { resize: none; display: block; }
 .entry { margin-top: 1.25rem; }
 .who { display: flex; flex-wrap: wrap; gap: 0 .6rem; align-items: baseline; }
 .name { font-weight: 650; color: var(--seat, var(--text)); }
+.name.chair { background: #ff9f1c; color: #1b1200; border-radius: 4px; padding: 0 .4em; }
 .tag { font-weight: 600; }
 .tag.yes { color: var(--yes); } .tag.no { color: var(--no); }
 .tag.pass, .tag.summary { font-weight: 400; color: var(--quiet); }
