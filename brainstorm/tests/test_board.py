@@ -154,6 +154,31 @@ class BoardTest(unittest.IsolatedAsyncioTestCase):
         await self.show(entry(1, "human", "hi"), topic="A shorter title")
         self.assertIn("brainstorm · A shorter title", self.text("#title"))
 
+    async def test_chair(self):
+        await self.type("/chair")
+        self.assertEqual(self.client.calls, [])
+        await self.type(" apply P1,", "ctrl+j")
+        await self.type("then run the tests")
+        await self.until(lambda: self.client.calls == [
+            ("/chair", {"text": "apply P1,\nthen run the tests"})])
+        self.assertEqual(self.app.query_one(board.Prompt).text, "")
+        await self.show(entry(1, "human", "apply P1", only="chair"), state="discussing", reason=None,
+                        phase="task", round=2, round_limit=6)
+        self.assertIn("gerald  asks chair  #1", self.text())
+        self.assertIn("the chair is working", self.text("#title"))
+        self.assertIn("Esc twice stops it", self.text("#hint"))
+        await self.show(entry(2, "chair", "applied", kind="report"),
+                        entry(3, "system", kind="state", to="human", state="waiting", reason="reported"),
+                        reason="reported")
+        self.assertIn("chair ♛  reports back  #2", self.text())
+        self.assertIn("The chair has reported back", self.text("#hint"))
+
+    async def test_a_refused_request_for_the_chair_comes_back(self):
+        self.client.refuse = "the models are still discussing"
+        await self.type("/chair apply P1")
+        await self.until(lambda: self.client.calls == [("/chair", {"text": "apply P1"})]
+                         and self.app.query_one(board.Prompt).text == "/chair apply P1")
+
     async def test_exit(self):
         await self.type("/quit")  # its old name
         self.assertTrue(self.app.is_running)

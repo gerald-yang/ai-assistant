@@ -17,6 +17,8 @@ def clean(text):
 
 def label(entry, human):
     """What an entry is, when it's more than a message."""
+    if entry.get("only"):
+        return f"asks {entry['only']}"
     kind, proposal = entry["kind"], f"P{entry.get('proposal')}"
     if kind == "summary":
         if entry.get("final"):
@@ -26,7 +28,7 @@ def label(entry, human):
         return f"summary up to #{entry.get('upto')}{hidden}{seen}"
     return {"vote": f"votes {entry.get('vote')} on {proposal}",
             "propose": f"proposes {proposal} as the conclusion",
-            "pass": "has nothing to add", "ask": f"asks {human}"}.get(kind, "")
+            "pass": "has nothing to add", "ask": f"asks {human}", "report": "reports back"}.get(kind, "")
 
 
 def _local(stamp, form):
@@ -82,6 +84,7 @@ def render(session):
         elif e["kind"] == "state" and e.get("state") == "waiting":
             why = {"concluded": "everyone who voted agreed", "question": f"a question for {human}",
                    "round_limit": "the round limit", "stopped": f"stopped by {human}",
+                   "reported": "the chair reported back",
                    "resumed": "the server was restarted"}.get(e["reason"], "a problem")
             out.append(f"*Paused: {why}{f' ({text})' if text else ''}*")
         elif text:

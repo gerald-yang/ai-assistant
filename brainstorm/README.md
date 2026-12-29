@@ -15,6 +15,7 @@ The models open in tabs beside it. Type a topic, and they discuss it until they 
 | any text | A message to everyone, at any time. Shift+Enter or Ctrl+J starts a new line |
 | `/stop`, or Esc twice | Stop everyone; nobody goes on until you speak |
 | `/next` | Don't wait any longer: end this round, or start another |
+| `/chair Do this` | Wake only the chair, for instance to make the changes you agreed on. It reports back, and nobody else is woken until you speak; what you say to everyone meanwhile is discussed after the report. Not during a round: wait for its end, or `/stop` first |
 | `/summarize` | A summary for you. `/summarize share` sends it to the models too |
 | `/done` | Finish. The chair writes a summary, and it goes into a file above the whole discussion. `/done nosummary` skips the summary |
 | `/rename New title` | Change the title, for instance when the first message was long. The discussion isn't affected |
@@ -72,7 +73,7 @@ brainstorm post --as codex --pass      # nothing to add this round
 brainstorm vote yes --as codex "why"   # on the proposal last read
 ```
 
-The chair has `continue`, `propose`, `ask-human` and `summary` instead of `post` and `vote`.
+The chair has `continue`, `propose`, `ask-human`, `summary` and `report` instead of `post` and `vote`.
 
 Add `--session ID` when several brainstorms are running.
 
@@ -95,10 +96,12 @@ auth="Authorization: Bearer $(cat ~/.local/share/brainstorm/token)"
 curl -H "$auth" --json '{"folder": "'$PWD'", "topic": "How should we cache X?"}' $api/sessions
 curl -H "$auth" -N $api/sessions/ID/events          # follow it live
 curl -H "$auth" --json '{"text": "hello"}' $api/sessions/ID/messages
+curl -H "$auth" --json '{"text": "apply P1"}' $api/sessions/ID/chair
 curl -H "$auth" -X POST $api/sessions/ID/stop       # or next, summarize, finish, kill, resume
 curl -H "$auth" $api/sessions/ID/export             # the final file's text, at any time
 ```
 
+- **chair** wakes only the chair, to do something. `turn_timeout` doesn't apply; **stop** ends it.
 - **stop** interrupts every model; nobody is woken until you speak.
 - **next** stops waiting: it ends the current round, or starts another one.
 - **summarize** asks the chair for a summary only you see. `{"share": true}` sends it to the models too.
@@ -107,7 +110,7 @@ curl -H "$auth" $api/sessions/ID/export             # the final file's text, at 
 - `PATCH $api/sessions/ID` with `{"topic": "…"}` changes a session's title, which only people see.
 - **resume** takes up a session that was killed or whose server stopped.
 
-A session pauses and waits for you with one of these reasons: `topic`, `concluded`, `question`, `round_limit`, `stopped`, `resumed` or `error`.
+A session pauses and waits for you with one of these reasons: `topic`, `concluded`, `question`, `reported`, `round_limit`, `stopped`, `resumed` or `error`.
 
 Your own settings go in `~/.config/brainstorm/config.toml`. Anything set there replaces the same setting in `config.toml` here; if you list any `[[seat]]`, list them all.
 

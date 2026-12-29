@@ -9,7 +9,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from brainstorm import config, export, prompts  # noqa: E402
+from brainstorm import cli, config, export, prompts  # noqa: E402
 from brainstorm.engine import Run, Status  # noqa: E402
 from brainstorm.store import BoardError, Session  # noqa: E402
 
@@ -350,6 +350,141 @@ class Person(Case):
         self.assertEqual(self.run_.round, 3)
 
 
+class ForTheChair(Case):
+    def ask(self, text="apply it"):
+        """The person asks the chair alone, after a round was stopped."""
+        self.start()
+        self.run_.stop()
+        self.tick()
+        self.woken()
+        entry = self.run_.ask_chair(text)
+        self.tick()
+        return entry
+
+    def test_only_the_chair_is_woken_and_then_it_waits(self):
+        self.to_vote()
+        for name in SEATS:
+            self.vote(name, "yes")
+        self.tick()
+        entry = self.run_.ask_chair("  apply P1  ")
+        self.tick()
+        self.assertEqual((entry["from"], entry["text"], entry["only"]), ("human", "apply P1", "chair"))
+        self.assertEqual((self.woken(), self.where()), (["chair"], ("discussing", "task")))
+        self.assertIn(f"#{entry['seq']} is for you alone", self.last_text["chair"])
+        self.assertIn("[for chair alone] apply P1", cli.render(entry, self.session))
+        self.assertEqual(cli.describe(self.run_.snapshot()), "the chair is working")
+        self.answer("chair", "applied", "report")
+        self.tick()
+        self.assertEqual(self.where(), ("waiting", "reported"))
+        self.tick()
+        self.assertEqual((self.woken(), self.run_.round), ([], 2))
+        # The others read about it once they're woken again.
+        self.assertEqual([e["text"] for e in self.session.seat("codex").history()[0]][-2:],
+                         ["apply P1", "applied"])
+
+    def test_it_may_take_longer_than_a_turn(self):
+        self.ask()
+        self.driver.interrupts.clear()
+        self.now = 100_000
+        self.tick()
+        self.assertEqual((self.driver.interrupts, self.where()), ([], ("discussing", "task")))
+        self.driver.states["chair"] = Status("blocked")
+        self.tick()
+        self.assertEqual(self.where(), ("discussing", "task"))
+
+    def test_only_while_nothing_is_discussed(self):
+        with self.assertRaisesRegex(BoardError, "topic"):
+            self.run_.ask_chair("apply it")
+        self.start()
+        before = len(self.run_.log.entries)
+        with self.assertRaisesRegex(BoardError, "discussing"):
+            self.run_.ask_chair("apply it")
+        self.all_answer()
+        with self.assertRaisesRegex(BoardError, "discussing"):
+            self.run_.ask_chair("apply it")
+        self.run_.stop()
+        with self.assertRaisesRegex(BoardError, "empty"):
+            self.run_.ask_chair("  ")
+        self.assertNotIn("apply it", [e["text"] for e in self.run_.log.entries[before:]])
+
+    def test_another_request_waits_for_the_first(self):
+        self.ask()
+        second = self.run_.ask_chair("and the README")
+        self.tick()
+        self.assertEqual(self.woken(), ["chair"])
+        self.answer("chair", "applied", "report")
+        self.tick()
+        self.assertEqual((self.woken(), self.where()), (["chair"], ("discussing", "task")))
+        self.assertIn(f"#{second['seq']} is for you alone", self.last_text["chair"])
+        self.answer("chair", "README too", "report")
+        self.tick()
+        self.assertEqual(self.where(), ("waiting", "reported"))
+
+    def test_a_message_to_everyone_meanwhile_is_discussed_afterwards(self):
+        self.ask()
+        self.run_.say("what do you all think of it?")
+        self.tick()
+        self.assertEqual(self.woken(), ["chair"])
+        self.answer("chair", "applied", "report")
+        self.tick()
+        self.tick()
+        self.assertEqual((self.woken(), self.where()), (SEATS, ("discussing", "seats")))
+        self.all_answer()
+        self.run_.stop()
+        self.run_.ask_chair("one more thing")
+        self.chair("report")
+        self.assertEqual(self.where(), ("waiting", "reported"))  # discussed only once
+
+    def test_stop_and_a_late_report(self):
+        self.ask()
+        self.driver.interrupts.clear()
+        self.run_.stop()
+        self.assertEqual((self.driver.interrupts, self.where()), (["chair"], ("waiting", "stopped")))
+        self.woken()
+        self.run_.ask_chair("something else")
+        self.answer("chair", "half of it", "report")  # still about the first request
+        self.tick()
+        self.assertEqual((self.woken(), self.where()), (["chair"], ("discussing", "task")))
+        self.assertEqual(self.run_.log.entries[-1]["text"], "half of it")
+
+    def test_next_does_not_talk_over_it(self):
+        self.ask()
+        with self.assertRaisesRegex(BoardError, "still working"):
+            self.run_.next()
+        self.assertEqual(self.where(), ("discussing", "task"))
+
+    def test_silent_chair(self):
+        self.ask()
+        for _ in range(2):
+            self.driver.states["chair"] = Status("ready")
+            self.tick()
+        self.assertEqual(self.where(), ("waiting", "error"))
+        self.assertIn("Your last turn ended", self.driver.wakes[-1][1])
+        self.woken()
+        self.tick()
+        self.assertEqual(self.woken(), [])
+
+    def test_a_summary_comes_after_it(self):
+        self.ask()
+        self.run_.summarize()
+        self.tick()
+        self.assertEqual(self.woken(), ["chair"])
+        self.answer("chair", "applied", "report")
+        self.tick()
+        self.assertEqual((self.woken(), self.where()), (["chair"], ("waiting", "reported")))
+        self.assertIn("asked for a summary", self.last_text["chair"])
+
+    def test_the_file_says_who_was_asked(self):
+        self.ask()
+        self.answer("chair", "applied", "report")
+        self.tick()
+        self.run_.finish(summary=False)
+        text = Path(self.session.info["file"]).read_text()
+        self.assertIn("**gerald** · asks chair · ", text)
+        self.assertIn("**chair** · reports back · ", text)
+        self.assertIn("*Paused: the chair reported back*", text)
+
+
 class Summaries(Case):
     def last(self):
         return [e for e in self.run_.log.entries if e["kind"] == "summary"][-1]
@@ -546,6 +681,19 @@ class Resuming(Case):
         self.woken()
         self.assertIn("You moderate", self.last_text["chair"])
 
+    def test_while_the_chair_was_working(self):
+        self.start()
+        self.run_.stop()
+        self.run_.ask_chair("apply it")
+        self.tick()
+        self.answer("chair", "applied", "report")
+        self.restart(kept=["chair"])
+        self.assertEqual(self.where(), ("waiting", "resumed"))
+        self.tick()
+        self.assertEqual((self.run_.log.entries[-1]["text"], self.woken()), ("applied", []))
+        self.restart(kept=["chair"])
+        self.assertEqual(self.where(), ("waiting", "resumed"))
+
     def test_before_a_topic(self):
         self.restart(kept=SEATS)
         self.assertEqual(self.where(), ("waiting", "topic"))
@@ -558,11 +706,13 @@ class Resuming(Case):
 class Prompts(Case):
     def test_every_command_offered_works(self):
         self.to_vote()  # so there is a proposal to vote on
+        self.run_.asked = [1]
         cli = Path(__file__).resolve().parents[1] / "bin"
         env = {**os.environ, "PATH": f"{cli}:{os.environ['PATH']}"}
         seen = []
         for name, prompt in [("codex", self.run_._round_prompt), ("chair", self.run_._decide_prompt),
                              ("chair", self.run_._summary_prompt), ("chair", self.run_._final_prompt),
+                             ("chair", self.run_._task_prompt),
                              ("codex", lambda name: self.run_._fill(prompts.CATCH_UP, name))]:
             text = prompt(name)
             self.run_.proposal["result"] = "dropped"
@@ -575,7 +725,7 @@ class Prompts(Case):
                 seen.append(command.split()[1])
         self.assertEqual(seen, ["read", "vote", "read", "post", "post",
                                 "read", "continue", "propose", "ask-human", "read", "summary",
-                                "read", "summary", "read"])
+                                "read", "summary", "read", "report", "read"])
         self.assertEqual([p["kind"] for _, p in self.run_.log.waiting("codex")],
                          ["vote", "message", "pass"])
 

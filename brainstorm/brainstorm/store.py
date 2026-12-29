@@ -29,9 +29,10 @@ RESERVED = {HUMAN, "all", "system"}
 MAX_POST_BYTES = 256 * 1024
 MAX_TITLE = 200
 # The commands for models; the others are for the person.
-SEAT_COMMANDS = ("read", "post", "vote", "continue", "propose", "ask-human", "summary")
+SEAT_COMMANDS = ("read", "post", "vote", "continue", "propose", "ask-human", "summary",
+                 "report")
 SEAT_KINDS = {"message", "pass", "vote"}
-CHAIR_KINDS = {"continue", "propose", "ask", "summary"}
+CHAIR_KINDS = {"continue", "propose", "ask", "summary", "report"}
 _NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 
 

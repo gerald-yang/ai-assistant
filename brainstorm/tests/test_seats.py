@@ -170,6 +170,8 @@ class Discussion(Case):
         self.assertIn("a seat can't", self.run_cli("propose", "--as", "codex", "x").stderr)
         self.assertIn("the chair can't", self.run_cli("post", "--as", "chair", "x").stderr)
         self.assertEqual(self.run_cli("ask-human", "--as", "chair", "x").returncode, 0)
+        self.assertEqual(self.run_cli("report", "--as", "chair", "x").returncode, 0)
+        self.assertIn("a seat can't", self.run_cli("report", "--as", "codex", "x").stderr)
 
 
 class Refusals(Case):

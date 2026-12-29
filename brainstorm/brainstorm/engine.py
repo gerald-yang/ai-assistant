@@ -4,7 +4,8 @@ A round wakes every seat and ends when each has answered or is absent. Then the
 chair picks what happens next. The session is always in one of these states:
 
     waiting      for the person; `reason` says why
-    discussing   `phase` is "seats" during a round and "chair" after it
+    discussing   `phase` is "seats" during a round and "chair" after it, or "task"
+                 while the chair alone does what the person asked it to
     finishing    the chair writes the final summary
     finished     the file is written; nothing happens any more
 
@@ -81,6 +82,8 @@ class Run:
         self.proposal = None  # the latest one, open or not
         self.chair_turn = None
         self.summary = None  # {"share": bool} while one is wanted
+        self.asked = []  # the entries with something for the chair alone to do
+        self.unheard = False  # the person said something to everyone meanwhile
         self.briefed = set()
         self.known = set(session.info.get("briefed", []))  # by an earlier server
         self.resumed = bool(self.log.entries)
@@ -99,6 +102,8 @@ class Run:
         for e in self.log.entries:
             if e["kind"] == "round":
                 self.round, running = e["round"], True
+            elif e.get("only"):
+                running = True
             elif e["kind"] == "state":
                 self.reason, running = e["reason"], False
                 if e["reason"] == "concluded" and self.proposal:
@@ -118,17 +123,35 @@ class Run:
 
     def say(self, text):
         self._not_finishing()
+        entry = self._post(text)
+        if not self.session.info["topic"]:
+            self.session.update(topic=entry["text"])
+        if self.state == "waiting":
+            self._resume()
+        elif self.phase == "task":
+            self.unheard = True
+        return entry
+
+    def ask_chair(self, text):
+        """Have the chair alone do something. The seats aren't woken for it."""
+        self._not_finishing()
+        if not self.log.entries:
+            raise BoardError("post a topic first")
+        if self.phase in ("seats", "chair"):
+            raise BoardError("the models are still discussing; wait until they're done, or stop them first")
+        entry = self._post(text, only=self.chair)
+        self.asked.append(entry["seq"])
+        self.state, self.reason, self.phase = "discussing", None, "task"
+        self.session.update(state=self.state, reason=None)
+        return entry
+
+    def _post(self, text, **fields):
         text = text.strip()
         if not text:
             raise BoardError("empty message")
         if len(text.encode()) > MAX_POST_BYTES:
             raise BoardError(f"message is over {MAX_POST_BYTES // 1024} KB")
-        entry = self.log.append(HUMAN, text)
-        if not self.session.info["topic"]:
-            self.session.update(topic=text)
-        if self.state == "waiting":
-            self._resume()
-        return entry
+        return self.log.append(HUMAN, text, **fields)
 
     def stop(self):
         if self.state == "waiting" and not self.summary:
@@ -184,6 +207,8 @@ class Run:
         self._not_finishing()
         if not self.log.entries:
             raise BoardError("post a topic first")
+        if self.phase == "task":
+            raise BoardError("the chair is still working on what you asked; wait for it, or stop it first")
         if self.state == "waiting":
             self._resume()
         elif self.phase == "seats":
@@ -271,7 +296,7 @@ class Run:
                 return "finished without posting"
             self._wake(name, prompts.REMINDER + prompt(name))
             turn.reminded = True
-        elif waited:
+        elif waited and turn.job != "task":  # work takes as long as it takes
             if state == "blocked":
                 # Not interrupted: that would answer the prompt for the person.
                 return "waiting for permission or an answer in its tab"
@@ -292,6 +317,11 @@ class Run:
                 self.log.set_aside(path)
             elif post["kind"] == "summary" and self.summary:
                 self._take_summary(path, post)
+            elif post["kind"] == "report":
+                # Also a late one: it says what was changed.
+                self.log.take(self.chair, path, post)
+                if self.chair_turn and self.chair_turn.job == "task" and self.chair_turn.woken:
+                    self._task_done()
             elif post["kind"] in DECISIONS and self.phase == "chair":
                 self._decide(path, post)
             else:
@@ -299,13 +329,14 @@ class Run:
 
         if self.chair_turn is None:
             job = ("final" if self.state == "finishing" else "summary" if self.summary
-                   else "decide" if self.phase == "chair" else None)
+                   else "decide" if self.phase == "chair"
+                   else "task" if self.phase == "task" else None)
             if job is None:
                 return
             self.chair_turn = Turn(job, self.clock())
         turn = self.chair_turn
         prompt = {"final": self._final_prompt, "summary": self._summary_prompt,
-                  "decide": self._decide_prompt}[turn.job]
+                  "decide": self._decide_prompt, "task": self._task_prompt}[turn.job]
         if why := self._advance(self.chair, turn, status, prompt):
             self.chair_turn = None
             if turn.job == "summary":
@@ -316,9 +347,20 @@ class Run:
             else:
                 self._pause("error", f"the chair {_was(why)}")
 
+    def _task_done(self):
+        self.chair_turn = None
+        self.asked.pop(0)
+        if self.asked:
+            return  # it's woken again for the next one
+        if self.unheard:
+            self._resume()
+        else:
+            self._pause("reported")
+
     # Rounds
 
     def _resume(self):
+        self.unheard = False
         self.limit = self.round + self.max_rounds
         self._new_round()
 
@@ -379,7 +421,8 @@ class Run:
         if self.proposal and self.proposal["result"] == "open":
             self.proposal["result"] = "dropped"
         self.state, self.reason, self.phase, self.turns = "waiting", reason, None, {}
-        if self.chair_turn and self.chair_turn.job == "decide":
+        self.asked, self.unheard = [], False
+        if self.chair_turn and self.chair_turn.job in ("decide", "task"):
             self.chair_turn = None
         self._system("state", detail, state=self.state, reason=reason)
         self.session.update(state=self.state, reason=reason)
@@ -444,6 +487,9 @@ class Run:
 
     def _final_prompt(self, name):
         return self._fill(prompts.FINAL, name)
+
+    def _task_prompt(self, name):
+        return self._fill(prompts.TASK, name, number=self.asked[0])
 
     def _decide_prompt(self, name):
         notes = [f"{n} didn't answer ({t.absent})." for n, t in self.turns.items() if not t.done]

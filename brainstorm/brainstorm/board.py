@@ -33,6 +33,7 @@ except ImportError as e:
 COMMANDS = {
     "/stop": "stop everyone; nobody goes on until you speak",
     "/next": "don't wait any longer: end this round, or start another",
+    "/chair": "/chair Do this: only the chair is woken, for instance to make the changes you agreed on",
     "/summarize": "a summary for you; /summarize share sends it to the models too",
     "/done": "finish: the chair's summary and the whole chat go into a file; "
              "/done nosummary skips the summary",
@@ -45,6 +46,7 @@ WAITING = {
     "topic": "Type a topic to start.",
     "concluded": "Everyone who voted agrees. Say what to discuss next, or /done.",
     "question": "The chair has a question for you. Your answer resumes the discussion.",
+    "reported": "The chair has reported back. Say what to discuss next, /chair for more, or /done.",
     "round_limit": "That was the last round. Say something, or /next for more rounds.",
     "stopped": "Stopped. Say something, or /next to go on.",
     "error": "Paused because of a problem. Say something, or /next to try again.",
@@ -246,6 +248,8 @@ class Board(App):
             hint = Text("The chair is writing the final summary… Esc twice goes back.")
         elif s["state"] == "waiting":
             hint = Text(WAITING.get(s["reason"], ""))
+        elif s["phase"] == "task":
+            hint = Text("Only the chair is working. /chair adds to it · Esc twice stops it")
         else:
             hint = Text("Enter sends · Shift+Enter new line · Esc twice stops")
         if s.get("summary_pending"):
@@ -258,6 +262,8 @@ class Board(App):
             return {"waiting": "waiting for you"}.get(s["state"], s["state"])
         if s["phase"] == "chair":
             return "the chair decides"
+        if s["phase"] == "task":
+            return "the chair is working"
         if (p := s["proposal"]) and p["result"] == "open":
             votes = list(p["votes"].values())
             return f"voting on P{p['number']}: {votes.count('yes')} yes, {votes.count('no')} no"
@@ -297,6 +303,13 @@ class Board(App):
                 self.notify("Put the new title after it: /rename New title", severity="warning")
                 return
             self.send("", {"topic": " ".join(rest)}, draft=message.text, method="PATCH")
+            prompt.clear()
+            return
+        if word == "/chair":
+            if not rest:
+                self.notify("Put what the chair should do after it: /chair Do this", severity="warning")
+                return
+            self.send("/chair", {"text": text[len(word):].strip()}, draft=message.text)
             prompt.clear()
             return
         if word not in COMMANDS or (rest and rest != [OPTIONS.get(word)]):

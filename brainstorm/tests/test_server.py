@@ -118,6 +118,18 @@ class Server(unittest.TestCase):
         self.assertEqual(self.call("POST", path + "/next")["round"], 2)
         self.assertEqual(self.call("GET", path)["topic"], "hi")
 
+    def test_something_for_the_chair_alone(self):
+        path = f"/sessions/{self.new(seats=['codex'])['id']}"
+        self.assertEqual(self.status_of("POST", path + "/chair", {"text": "apply it"}), 409)
+        self.call("POST", path + "/messages", {"text": "hi"})
+        self.call("POST", path + "/stop")
+        entry = self.call("POST", path + "/chair", {"text": "apply it"})
+        self.assertEqual((entry["text"], entry["only"]), ("apply it", "chair"))
+        events = self.follow(path + f"/events?after={entry['seq']}",
+                             lambda e: e["event"] == "status" and e["data"]["reason"] == "reported")
+        self.assertEqual([(e["data"]["from"], e["data"]["kind"]) for e in events if e["event"] == "entry"],
+                         [("chair", "report"), ("system", "state")])
+
     def test_client(self):
         with mock.patch.dict(os.environ, {"BRAINSTORM_HOME": str(self.home)}):
             c = Client()

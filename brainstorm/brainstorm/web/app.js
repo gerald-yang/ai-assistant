@@ -7,6 +7,7 @@ const WAITING = {
   topic: "Waiting for a topic.",
   concluded: "Everyone who voted agrees.",
   question: "The chair has a question for you.",
+  reported: "The chair has reported back.",
   round_limit: "That was the last round.",
   stopped: "Stopped.",
   error: "Paused because of a problem.",
@@ -16,6 +17,7 @@ const HINTS = {
   topic: "Send a topic to start.",
   concluded: "Everyone who voted agrees. Say what to discuss next, or finish.",
   question: "The chair has a question for you. Your answer resumes the discussion.",
+  reported: "The chair has reported back. Say what to discuss next, /chair for more, or finish.",
   round_limit: "That was the last round. Say something, or ask for another round.",
   stopped: "Stopped. Say something, or ask for another round.",
   error: "Paused because of a problem. Say something, or try another round.",
@@ -33,6 +35,7 @@ const COMMANDS = {
 const HELP = {
   "/stop": "stop everyone; nobody goes on until you speak",
   "/next": "don't wait any longer: end this round, or start another",
+  "/chair": "/chair Do this: only the chair is woken, for instance to make the changes you agreed on",
   "/summarize": "a summary for you; /summarize share sends it to the models too",
   "/done": "finish: the chair's summary and the whole chat go into a file; /done nosummary skips the summary",
   "/rename": "/rename New title: only the title changes, not the discussion",
@@ -104,6 +107,7 @@ function status(s) {
   if (s.state === "finished") return ["finished", ""];
   if (!s.running) return ["not running", ""];
   if (s.state === "waiting") return ["waiting for you", "you"];
+  if (s.phase === "task") return ["the chair is working", "live"];
   return [s.state === "finishing" ? "finishing" : `discussing, round ${s.round}`, "live"];
 }
 
@@ -294,6 +298,7 @@ const board = {
     else if (s.state === "finishing") this.hint("The chair is writing the final summary…");
     else if (s.summary_pending) this.hint("The chair is writing a summary…");
     else if (s.state === "waiting") this.hint(HINTS[s.reason] ?? "");
+    else if (s.phase === "task") this.hint("Only the chair is working. /chair adds to it.");
     else this.hint("");
     this.offer(s);
   },
@@ -305,7 +310,7 @@ const board = {
     $("composer").hidden = !s.running || finishing;
     $("message").placeholder = s.reason === "topic" ? "What should they discuss?" : "Message, or /help";
     $("stop").hidden = !s.running || (s.state === "waiting" && !s.summary_pending);
-    $("next").hidden = !begun || finishing;
+    $("next").hidden = !begun || finishing || s.phase === "task";
     $("next").textContent = s.phase === "seats" ? "End this round" : "Another round";
     $("summarize").hidden = !begun || finishing || s.summary_pending;
     $("done").hidden = !begun || finishing;
@@ -355,6 +360,10 @@ const board = {
       const topic = oneLine(text.slice("/rename".length));
       if (!topic) return this.trouble("Put the new title after it: /rename New title");
       request = ["", { topic }, "PATCH"];
+    } else if (/^\/chair(\s|$)/.test(typed)) {
+      const task = text.slice("/chair".length).trim();
+      if (!task) return this.trouble("Put what the chair should do after it: /chair Do this");
+      request = ["/chair", { text: task }];
     } else if (/^\/[a-z]+(\s+[a-z]+)?\s*$/.test(typed)) {
       const command = text.split(/\s+/).join(" ");
       if (command === "/help") {
@@ -388,6 +397,7 @@ const board = {
 };
 
 function label(e) {
+  if (e.only) return `asks ${e.only}`;
   const proposal = `P${e.proposal}`;
   if (e.kind === "summary") {
     if (e.final) return "final summary";
@@ -399,6 +409,7 @@ function label(e) {
     propose: `proposes ${proposal} as the conclusion`,
     pass: "has nothing to add",
     ask: "asks you",
+    report: "reports back",
   }[e.kind];
 }
 
@@ -406,6 +417,7 @@ function phase(s) {
   if (!s.running) return s.state === "finished" ? "finished" : "not running";
   if (s.state !== "discussing") return s.state === "waiting" ? "waiting for you" : s.state;
   if (s.phase === "chair") return "the chair decides";
+  if (s.phase === "task") return "the chair is working";
   if (s.proposal?.result === "open") {
     const votes = Object.values(s.proposal.votes);
     const count = (vote) => votes.filter((v) => v === vote).length;

@@ -73,6 +73,8 @@ class FakeDriver:
                     self._run("continue", name, "Which of these ideas would you drop?")
                 else:
                     self._run("propose", name, "Do the simplest thing that works.")
+            elif "brainstorm report" in text:
+                self._run("report", name, "Done as asked.")
             elif "brainstorm vote" in text:
                 self._run("vote", name, "I can stand behind it.", "yes")
             else:

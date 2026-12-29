@@ -43,7 +43,10 @@ def render(entry, session):
         "continue": "next round",
         "ask": "asks the human",
         "summary": "summary",
+        "report": "reports back",
     }.get(entry["kind"])
+    if only := entry.get("only"):
+        tag = f"for {only} alone"
     text = " ".join(filter(None, [tag and f"[{tag}]", entry["text"]]))
     # Indented so that no message can fake another one's header.
     body = "\n".join(f"    {line}" for line in text.splitlines())
@@ -144,6 +147,8 @@ def describe(s):
         return f"{', '.join(blocked)} needs you"
     if s["state"] == "waiting":
         return "waiting for you"
+    if s["phase"] == "task":
+        return "the chair is working"
     return f"round {s['round']}" if s["state"] == "discussing" else s["state"]
 
 
@@ -308,6 +313,7 @@ def build_parser():
         ("propose", "propose", "chair: put a conclusion to the vote"),
         ("ask-human", "ask", "chair: pause and ask the human"),
         ("summary", "summary", "chair: answer a request for a summary"),
+        ("report", "report", "chair: say what came of a request for it alone"),
     ]:
         command = commands.add_parser(name, parents=[seat, text], help=about)
         command.set_defaults(run=cmd_post, kind=kind)

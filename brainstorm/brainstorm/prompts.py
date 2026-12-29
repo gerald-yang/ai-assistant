@@ -95,6 +95,17 @@ EOF
 It goes at the top of a file, above the whole discussion. Use Markdown, with ### for headings.
 """
 
+TASK = """\
+#{number} is for you alone: {human} wants you to do something, and the other models aren't woken. Read what's new:
+""" + READ + """\
+Do what #{number} asks, and nothing beyond it. It is {human}'s go-ahead for the changes it asks for. Take the time you need, and finish the work before you end your turn. Then report back:
+brainstorm report {who} <<'EOF'
+What you did, how you checked it, and what is left
+Any question for {human}
+EOF
+The report doesn't start a round.
+"""
+
 CATCH_UP = """\
 This discussion is already under way, and you have no memory of it. First read all of it, your own posts included:
 brainstorm read {who} --all

@@ -248,7 +248,7 @@ try {
   await send("Input.insertText", { text: "/help" });
   await key("Enter");
   await check("/help lists the commands", `document.querySelector(".help").innerText.includes("/summarize share")
-    && document.querySelectorAll(".help dt").length === 6 && ${atEnd}
+    && document.querySelectorAll(".help dt").length === 7 && ${atEnd}
     && document.getElementById("message").value === "" && ${text("trouble")} === ""`);
   await shot("help");
   await size(390, 780, true);
@@ -262,6 +262,22 @@ try {
   await check("/rename changes the title", `${text("topic")} === "Caching the results"
     && document.getElementById("message").value === "" && ${text("trouble")} === ""
     && document.querySelectorAll(".entry").length === window.before`);
+  await send("Input.insertText", { text: "/chair" });
+  await key("Enter");
+  await check("/chair needs a request", `${text("trouble")}.includes("/chair Do this")
+    && document.querySelectorAll(".entry").length === window.before`);
+  await page(`document.getElementById("message").value = ""`);
+  await send("Input.insertText", { text: "/chair apply it,\nthen test it" });
+  await key("Enter");
+  await check("/chair asks the chair alone", `(() => {
+    const [asked, report] = [...document.querySelectorAll(".entry")].slice(-2);
+    return asked.querySelector(".text").textContent === "apply it,\\nthen test it"
+      && asked.querySelector(".tag").textContent === "asks chair"
+      && report.querySelector(".name").textContent === "chair"
+      && report.querySelector(".tag").textContent === "reports back"; })()`);
+  await check("and then it's my turn", `${text("phase")}.includes("waiting for you")
+    && ${text("hint")}.startsWith("The chair has reported back") && ${text("trouble")} === ""`);
+  await shot("chair");
   await send("Input.insertText", { text: "a draft" });
   await tapInto("summarize");
   await check("a summary only for me", `${text("entries")}.includes("only you saw this")`);

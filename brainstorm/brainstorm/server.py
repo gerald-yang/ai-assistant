@@ -365,6 +365,14 @@ def create_app(board, token, urls):
         live.publish()
         return entry
 
+    @api.post("/sessions/{session_id}/chair", status_code=201)
+    async def ask_chair(session_id: str, message: NewMessage):
+        """Have the chair alone do something, while nothing is being discussed."""
+        live = board.get(session_id)
+        entry = live.run.ask_chair(message.text)
+        live.publish()
+        return entry
+
     @api.post("/sessions/{session_id}/stop")
     async def stop(session_id: str):
         live = board.get(session_id)
