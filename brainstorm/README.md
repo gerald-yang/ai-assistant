@@ -22,7 +22,7 @@ This tab is now called "chat board". Beside it open a tab "chair", and a tab "se
 | `/round 3` | Go to the start of round 3. `/round list` shows them all, and goes back to the end |
 | `/role codex Doubt everything` | Give one model a role for this brainstorm, before the first topic or later. It counts from the model's next turn. `/role codex default` goes back to the config's, and `/role` shows them all |
 | `/rename New title` | Change the title, for instance when the first message was long. The discussion isn't affected |
-| Alt+Shift+J, Alt+Shift+K | Scroll the chat down or up. Herdr swaps panes with them unless its `keys.json` leaves them to terminals, as `herdr/keys.json` here does |
+| Alt+Shift+J, Alt+Shift+K | Scroll the chat down or up by a third of its height. Herdr swaps panes with them unless its `keys.json` leaves them to terminals, as `herdr/keys.json` here does |
 | Ctrl+G | Open the tab of a model that needs you |
 | `/exit`, or Ctrl+Q | Close the board. The discussion carries on |
 

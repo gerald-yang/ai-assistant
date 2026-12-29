@@ -168,8 +168,8 @@ class Board(App):
     BINDINGS = [
         Binding("ctrl+g", "go", "Go to the tab that needs you", priority=True),
         # Herdr has to let these two through: see "terminal" in herdr/keys.json.
-        Binding("alt+shift+j", "scroll_chat(3)", "Scroll down", priority=True),
-        Binding("alt+shift+k", "scroll_chat(-3)", "Scroll up", priority=True),
+        Binding("alt+shift+j", "scroll_chat(1)", "Scroll down", priority=True),
+        Binding("alt+shift+k", "scroll_chat(-1)", "Scroll up", priority=True),
         Binding("escape", "escape", "Stop", priority=True),
         Binding("ctrl+q", "quit", "Quit", priority=True),
     ]
@@ -491,8 +491,9 @@ class Board(App):
             self.escaped = time.monotonic()
             self.notify("Press Esc again to stop everyone.", timeout=2)
 
-    def action_scroll_chat(self, lines):
-        self.scroll_chat(self.log_view.scroll_y + lines)
+    def action_scroll_chat(self, way):
+        third = max(1, round(self.log_view.size.height / 3))
+        self.scroll_chat(self.log_view.scroll_y + way * third)
 
     def action_go(self):
         seat = next((s for s in self.session.get("seats", []) if s["state"] == "blocked"), None)

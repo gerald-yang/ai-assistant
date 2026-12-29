@@ -330,19 +330,26 @@ class BoardTest(unittest.IsolatedAsyncioTestCase):
         log = self.app.log_view
         await self.until(lambda: log.max_scroll_y and log.scroll_y == log.max_scroll_y)
         end = log.scroll_y
+        third = round(log.size.height / 3)
+        self.assertGreater(third, 5)
         self.app.query_one(board.Prompt).insert("a draft")
         await self.pilot.press("alt+shift+k", "alt+shift+k")
-        await self.until(lambda: log.scroll_y == end - 6)
+        await self.until(lambda: log.scroll_y == end - 2 * third)
         await self.show(entry(40, "codex", "one more"))
-        self.assertEqual(log.scroll_y, end - 6)  # still there
+        self.assertEqual(log.scroll_y, end - 2 * third)  # still there
         await self.pilot.press("alt+shift+j")
-        await self.until(lambda: log.scroll_y == end - 3)
+        await self.until(lambda: log.scroll_y == end - third)
         await self.pilot.press(*["alt+shift+j"] * 5)
         await self.until(lambda: log.scroll_y == log.max_scroll_y)
         await self.show(entry(41, "codex", "and another"))
         await self.until(lambda: log.scroll_y == log.max_scroll_y > end + 3)  # it follows the end again
         self.assertEqual(self.app.query_one(board.Prompt).text, "a draft")
         self.assertEqual(self.client.calls, [])
+        await self.pilot.resize_terminal(80, 60)  # a third of what's there now
+        await self.until(lambda: log.size.height > 40 and log.scroll_y == log.max_scroll_y)
+        end = log.scroll_y
+        await self.pilot.press("alt+shift+k")
+        await self.until(lambda: log.scroll_y == end - round(log.size.height / 3))
 
     async def test_exit(self):
         await self.type("/quit")  # its old name
