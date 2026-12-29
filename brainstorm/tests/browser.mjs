@@ -99,6 +99,7 @@ async function key(name, modifiers = 0, code = 13) {
   await send("Input.dispatchKeyEvent", { type: "keyDown", ...press });
   await send("Input.dispatchKeyEvent", { type: "keyUp", ...press });
 }
+const currentRound = `document.querySelector("#rounds [aria-current]")?.innerText.split("\\n")[0]`;
 const goTo = (hash) => page(`location.hash = "${hash}"`);
 
 try {
@@ -140,13 +141,30 @@ try {
     return names.size === 2 && names.has("chair") && names.has("human") && colors.size === 2 && looks.size === 2; })()`);
   await check("the seats show their effort", `/codex\\s*high/.test(${text("seats")})`);
   await check("the list says it's waiting", `${text("session-list")}.includes("waiting for you")`);
+  await check("the rounds are listed, and which was a vote", `(() => {
+    const rounds = [...document.querySelectorAll("#rounds button")].map((b) => b.innerText);
+    return ${visible("rounds")} && rounds.length === 3 && rounds.every((r, i) => r.startsWith("Round " + (i + 1)))
+      && rounds[2].includes("vote on P1") && !rounds[0].includes("vote"); })()`);
+  await check("the newest round is marked at the end", `${currentRound} === "Round 3"`);
+  await page(`document.querySelector("#rounds button").click()`);
+  await check("a click on a round moves the chat to it", `(() => {
+    const top = document.querySelector("#entries .round").getBoundingClientRect().top;
+    const log = document.getElementById("log").getBoundingClientRect().top;
+    return top >= log && top < log + 40 && ${currentRound} === "Round 1"; })()`);
+  await shot("rounds");
+  await page(`document.querySelectorAll("#rounds button")[1].click()`);
+  await check("the round clicked is marked, even close to the end", `${currentRound} === "Round 2"`);
+  await page(`(() => { const log = document.getElementById("log"); log.scrollTop = 0; })()`);
+  await sleep(100);
+  await page(`(() => { const log = document.getElementById("log"); log.scrollTop = log.scrollHeight; })()`);
+  await check("scrolling marks the round in view", `${currentRound} === "Round 3" && ${atEnd}`);
   await shot("board");
   await scheme("dark");
   await shot("board-dark");
   await size(390, 780, true);
   await shot("phone-dark");
   await scheme("light");
-  await check("a phone shows the board alone", `${visible("board")} && !${visible("sessions")}`);
+  await check("a phone shows the board alone", `${visible("board")} && !${visible("sessions")} && !${visible("rounds")}`);
   await check("nothing sticks out on a phone", `document.documentElement.scrollWidth <= 390`);
   await check("a phone shows the topic and the seats", `${inView("top")} && ${inView("bottom")}`);
   await shot("phone");
@@ -162,6 +180,7 @@ try {
       return last?.left >= 0 && last.right <= innerWidth && last.bottom <= innerHeight
         && document.documentElement.scrollWidth <= innerWidth
         && document.documentElement.scrollHeight <= innerHeight; })()`, 3000);
+    await check(`no list without rounds at ${width}`, `!${visible("rounds")}`);
     await shot(`long-${width}`);
     await goTo("#/");
   }

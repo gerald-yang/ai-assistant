@@ -52,6 +52,7 @@ This opens the board in your browser, and shows the address and a QR code for yo
 
 - Enter sends and Shift+Enter starts a new line; on a phone Enter starts a new line and the button sends. The terminal board's commands, like `/summarize share`, work in the message box too.
 - Click or tap the title to change it.
+- The rounds are listed on the right, if the window is wide enough. Click one to go to it.
 - A session started here opens its models in a Herdr space of its own. If a model needs you, for instance to sign in, the page says so, but you answer in its Herdr tab.
 
 

@@ -146,6 +146,8 @@ const board = {
   stream: null,
   timer: null,
   pinned: true, // at the newest message, and staying there
+  rounds: [], // each one's number, its heading in the chat and its button in the list
+  jump: null, // the round last clicked, and where that scrolled to
   drafts: new Map(),
 
   close() {
@@ -164,6 +166,10 @@ const board = {
     $("message").value = this.drafts.get(id) ?? "";
     this.trouble("");
     $("entries").replaceChildren();
+    $("round-list").replaceChildren();
+    this.rounds = [];
+    this.jump = null;
+    $("rounds").hidden = true;
     $("newest").hidden = true;
     $("app").classList.toggle("open", Boolean(id));
     $("top").hidden = $("bottom").hidden = true;
@@ -244,6 +250,39 @@ const board = {
     $("entries").append(...entries.map((e) => this.draw(e)));
     if (this.pinned) log.scrollTop = log.scrollHeight;
     else $("newest").hidden = false;
+    this.markRound();
+  },
+
+  addRound(e, heading) {
+    const button = el("button", "", `Round ${e.round}`, el("span", "about", timeOf(e)));
+    const round = { number: e.round, heading, button };
+    button.type = "button";
+    button.onclick = () => {
+      const log = $("log");
+      log.scrollTop += heading.getBoundingClientRect().top - log.getBoundingClientRect().top - 12;
+      this.jump = { round, top: log.scrollTop };
+      this.markRound();
+    };
+    this.rounds.push(round);
+    $("round-list").append(el("li", "", button));
+    $("rounds").hidden = false;
+  },
+
+  // Mark the round being read in the list.
+  markRound() {
+    const log = $("log");
+    // Close to the end, a round that was clicked can't get to the top.
+    if (this.jump?.top !== log.scrollTop) this.jump = null;
+    const top = log.getBoundingClientRect().top + 60;
+    const now = this.jump?.round ?? (atEnd() ? this.rounds.at(-1)
+      : this.rounds.findLast((r) => r.heading.getBoundingClientRect().top <= top));
+    for (const round of this.rounds) {
+      if (round !== now) round.button.removeAttribute("aria-current");
+      else if (!round.button.hasAttribute("aria-current")) {
+        round.button.setAttribute("aria-current", "true");
+        round.button.scrollIntoView({ block: "nearest" });
+      }
+    }
   },
 
   seatStyle(node, name) {
@@ -256,19 +295,26 @@ const board = {
 
   draw(e) {
     if (e.from === "system") {
-      if (e.kind === "round") return el("h3", "round", `Round ${e.round}`);
+      if (e.kind === "round") {
+        const heading = el("h3", "round", `Round ${e.round}`);
+        this.addRound(e, heading);
+        return heading;
+      }
       const text = e.kind === "absent" ? `${e.seat} is out of this round: ${e.text}`
         : e.kind !== "state" ? e.text
         : e.state === "finished" ? `Finished. Saved to ${e.file}`
         : [WAITING[e.reason], e.text && `(${e.text})`].filter(Boolean).join(" ");
       return el("p", "aside", text);
     }
+    if (e.kind === "vote") {
+      const about = this.rounds.find((r) => r.number === e.round)?.button.querySelector(".about");
+      if (about && !about.textContent.includes("vote")) about.append(` · vote on P${e.proposal}`);
+    }
     const human = e.from === "human";
     const name = this.seatStyle(el("span", "name", human ? this.session.human : e.from), e.from);
-    const time = new Date(e.ts).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
     const tag = label(e);
     const head = el("div", "who", name, tag && el("span", `tag ${e.vote ?? e.kind}`, tag),
-      el("span", "nr", `${time} · #${e.seq}`));
+      el("span", "nr", `${timeOf(e)} · #${e.seq}`));
     const text = e.text && (human ? el("div", "text typed", e.text) : el("div", "text", markdown(e.text)));
     return el("article", `entry ${human ? "human" : e.kind}`, head, text);
   },
@@ -396,6 +442,8 @@ const board = {
   },
 };
 
+const timeOf = (e) => new Date(e.ts).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+
 function label(e) {
   if (e.only) return `asks ${e.only}`;
   const proposal = `P${e.proposal}`;
@@ -439,14 +487,18 @@ function mark(seat) {
 const sizeOf = (box) => `${box.clientWidth}x${box.clientHeight}`;
 let logSize = "";
 const toEnd = () => { $("log").scrollTop = $("log").scrollHeight; };
+function atEnd() {
+  const log = $("log");
+  return log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+}
 
 $("newest").onclick = toEnd;
 $("log").onscroll = () => {
   const log = $("log");
-  const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
   // While the size changes, being away from the end isn't the person's doing.
-  if (atEnd || logSize === sizeOf(log)) board.pinned = atEnd;
+  if (atEnd() || logSize === sizeOf(log)) board.pinned = atEnd();
   if (board.pinned) $("newest").hidden = true;
+  board.markRound();
 };
 // The keyboard opening, the box growing, the phone turning: keep the newest message in view.
 new ResizeObserver(() => {

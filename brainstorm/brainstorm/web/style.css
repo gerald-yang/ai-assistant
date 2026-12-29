@@ -36,7 +36,7 @@ textarea { resize: none; display: block; }
 #signin-why { color: var(--no); }
 #signin-why:empty { display: none; }
 
-#app { height: 100dvh; display: grid; grid-template: minmax(0, 1fr) / 19rem minmax(0, 1fr); }
+#app { height: 100dvh; display: grid; grid-template: minmax(0, 1fr) / 19rem minmax(0, 1fr) auto; }
 #sessions { background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; }
 #sessions header { display: flex; justify-content: space-between; align-items: center; padding: .8rem 1rem; }
 #new { font-size: .9rem; padding: .2rem .7rem; }
@@ -51,6 +51,16 @@ textarea { resize: none; display: block; }
 .about { font-size: .85rem; color: var(--quiet); }
 .about .live { color: var(--accent); font-weight: 600; }
 .about .you { color: var(--warn); font-weight: 600; }
+
+#rounds { width: 11rem; background: var(--panel); border-left: 1px solid var(--line); overflow-y: auto; }
+#rounds h2 { font-size: 1.05rem; color: var(--accent); padding: .95rem 1rem .8rem; }
+#round-list { list-style: none; margin: 0; padding: 0; }
+#round-list button { display: block; width: 100%; padding: .5rem 1rem .5rem calc(1rem - 3px); color: inherit;
+  text-align: left; line-height: 1.35; border: 0; border-left: 3px solid transparent; border-radius: 0; }
+#round-list button:hover { background: var(--ground); }
+#round-list button[aria-current] { background: var(--ground); border-left-color: var(--accent); }
+#round-list button:focus-visible { outline-offset: -2px; }
+#round-list .about { display: block; }
 
 #board { display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); position: relative; min-width: 0; min-height: 0; }
 #top { display: flex; gap: .75rem; align-items: center; padding: .7rem 1.5rem; border-bottom: 1px solid var(--line); }
@@ -142,6 +152,7 @@ dialog[open] { display: grid; gap: .7rem; }
 dialog h2 { font-size: 1.1rem; }
 dialog button { padding: .55rem; }
 
+@media (max-width: 64rem) { #rounds { display: none; } }
 @media (max-width: 48rem) {
   #app { grid-template-columns: minmax(0, 1fr); }
   #sessions { border-right: 0; }
