@@ -59,6 +59,7 @@ COLORS = ("cyan", "magenta", "yellow", "blue", "red", "bright_cyan", "bright_mag
 # Filled, so that no seat's color comes close.
 CHAIR = "bold #1b1200 on #ff9f1c"
 HUMAN = "bold #ffffff on #2563eb"
+BUSY = "#7cc7b0"  # as on the web board
 
 
 def markdown(text):
@@ -243,9 +244,12 @@ class Board(App):
             mark, style = self.mark(seat)
             if seat["state"] == "blocked":
                 blocked.append(seat["name"])
-            # Kept together when the line wraps.
-            part = f"{seat['name']} {seat['effort'] or 'effort n/a'} {mark}".replace(" ", "\u00a0")
-            seats.append(part, style)
+            color = self.color(seat["name"])
+            for part, look in ((seat["name"], color if color == CHAIR else f"bold {color}"),
+                               (seat["effort"] or "effort n/a", "dim"), (mark, style)):
+                if part != seat["name"]:
+                    seats.append("\u00a0")  # kept together when the line wraps
+                seats.append(part.replace(" ", "\u00a0"), look)
             seats.append("   ")
         self.query_one("#seats", Static).update(seats)
 
@@ -296,7 +300,7 @@ class Board(App):
             return "✓ answered", "green"
         if state == "error":
             return "✗ error", "red"
-        return {"working": ("● working", ""), "starting": ("○ starting", "dim")}.get(
+        return {"working": ("● working", BUSY), "starting": ("○ starting", "dim")}.get(
             state, ("○ ready", "dim"))
 
     # From the person

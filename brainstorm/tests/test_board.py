@@ -298,6 +298,17 @@ class BoardTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("agy effort n/a ✓ answered", line)
         self.assertIn("voting on P1: 0 yes, 1 no", self.text("#title"))
 
+    async def test_seats_line_has_the_colors_of_the_chat(self):
+        seats = snapshot()["seats"]
+        seats[1] |= {"state": "working", "answer": "waiting"}
+        seats[2] |= {"answer": "in"}
+        await self.show(state="discussing", phase="seats", seats=seats)
+        line = self.app.query_one("#seats", Static).content
+        styles = {line.plain[s.start:s.end].strip().replace("\u00a0", " "): s.style for s in line.spans}
+        self.assertEqual(styles, {
+            "chair": board.CHAIR, "codex": "bold cyan", "agy": "bold magenta", "high": "dim", "effort n/a": "dim",
+            "○ ready": "dim", "● working": board.BUSY, "✓ answered": "green"})
+
     async def test_escape_twice_stops(self):
         await self.pilot.press("escape", "escape")
         await self.pilot.pause(0.05)
