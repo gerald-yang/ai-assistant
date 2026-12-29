@@ -216,9 +216,12 @@ class BoardTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_everyone_has_a_color(self):
         names = ("human", "chair", "codex", "agy")
-        self.assertEqual([self.app.color(n) for n in names], ["bold green", board.CHAIR, "cyan", "magenta"])
+        self.assertEqual([self.app.color(n) for n in names], [board.HUMAN, board.CHAIR, "cyan", "magenta"])
+        self.assertNotEqual(board.HUMAN, board.CHAIR)
         header = self.app.widgets(entry(1, "chair", "hi"))[0].content
         self.assertEqual([(header.plain[s.start:s.end], s.style) for s in header.spans][0], ("chair ♛", board.CHAIR))
+        header = self.app.widgets(entry(2, "human", "hi"))[0].content
+        self.assertEqual([(header.plain[s.start:s.end], s.style) for s in header.spans][0], ("gerald", board.HUMAN))
 
     async def test_seats_line(self):
         seats = snapshot()["seats"]

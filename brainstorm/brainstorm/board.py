@@ -53,7 +53,9 @@ WAITING = {
     "resumed": "The server was restarted. Say something, or /next to go on.",
 }
 COLORS = ("cyan", "magenta", "yellow", "blue", "red", "bright_cyan", "bright_magenta")
-CHAIR = "bold #1b1200 on #ff9f1c"  # filled, so that no seat's color comes close
+# Filled, so that no seat's color comes close.
+CHAIR = "bold #1b1200 on #ff9f1c"
+HUMAN = "bold #ffffff on #2563eb"
 
 
 def markdown(text):
@@ -182,7 +184,7 @@ class Board(App):
 
     def color(self, name):
         if name == "human":
-            return "bold green"
+            return HUMAN
         # A session that isn't running only has the names.
         seats = self.session.get("seat_names") or [
             s["name"] for s in self.session.get("seats", []) if s["role"] == "seat"]

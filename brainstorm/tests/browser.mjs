@@ -131,10 +131,13 @@ try {
   await check("the end of the discussion is in view", `${inView("top")} && ${inView("bottom")} && ${atEnd}`);
   await check("the proposal and the votes show",
     `/proposes P1/.test(${text("entries")}) && document.querySelectorAll(".tag.yes").length > 0`);
-  await check("the chair, and only the chair, stands out", `(() => {
+  await check("the chair and the person stand out, each in one color, and nobody else does", `(() => {
     const filled = [...document.querySelectorAll("#board .name")]
-      .filter((n) => getComputedStyle(n).backgroundColor !== "rgba(0, 0, 0, 0)").map((n) => n.textContent);
-    return filled.length > 1 && filled.every((n) => n === "chair"); })()`);
+      .map((n) => [n.closest(".entry.human") ? "human" : n.textContent, getComputedStyle(n).backgroundColor])
+      .filter(([, color]) => color !== "rgba(0, 0, 0, 0)");
+    const names = new Set(filled.map(([name]) => name)), colors = new Set(filled.map(([, color]) => color));
+    const looks = new Set(filled.map(String));
+    return names.size === 2 && names.has("chair") && names.has("human") && colors.size === 2 && looks.size === 2; })()`);
   await check("the seats show their effort", `/codex\\s*high/.test(${text("seats")})`);
   await check("the list says it's waiting", `${text("session-list")}.includes("waiting for you")`);
   await shot("board");
