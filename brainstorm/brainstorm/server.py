@@ -6,6 +6,7 @@ Clients act as the person. Models never use this; they post through files.
 import asyncio
 import contextlib
 import fcntl
+import functools
 import getpass
 import ipaddress
 import json
@@ -151,7 +152,17 @@ class Board:
         if chair.name != session.info["chair"]:
             raise BoardError(f"this session's chair, {session.info['chair']!r}, "
                              "isn't the one in the config any more")
-        return self.run(session, [chair, *self.settings.pick(session.info["seats"])], space, True)
+        return self.run(session, [chair, *map(functools.partial(self.seat, session), session.info["seats"])],
+                        space, True)
+
+    def seat(self, session, name):
+        """A session's seat as the config has it now, or as it was if it's no longer there."""
+        if name in {s.name for s in self.settings.seats}:
+            return self.settings.pick([name])[0]
+        was = session.info.get("models", {}).get(name, {})
+        # Older sessions don't say how it was started; most seats are named after their CLI.
+        return config.Member(name, tuple(was.get("argv") or [name]), was.get("effort") or config.DEFAULT_EFFORT,
+                             was.get("model"), tuple(was.get("effort_args", ())))
 
     def run(self, session, members, space, resume=False):
         driver = None
@@ -166,8 +177,8 @@ class Board:
                 driver.close()
             session.update(state="suspended")
             raise
-        session.update(models={m.name: {"model": m.model, "effort": launch.effort(m)}
-                               for m in members})
+        session.update(models={m.name: {"model": m.model, "effort": launch.effort(m), "argv": list(m.argv),
+                                        "effort_args": list(m.effort_args)} for m in members})
         live = self.live[session.id] = Live(run, members)
         return live
 

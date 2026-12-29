@@ -26,7 +26,7 @@ This tab is now called "chat board". Beside it open a tab "chair", and a tab "se
 
 `brainstorm --seats codex,agy` picks seats.
 
-`brainstorm --session ID` comes back to a session, also after its server stopped. Models whose tabs are still open carry on with what they remember; the others start again and read the discussion first. A finished session can only be read.
+`brainstorm --session ID` comes back to a session, also after its server stopped. Models whose tabs are still open carry on with what they remember; the others start again and read the discussion first. A seat that has left the config since comes back as it was. A finished session can only be read.
 
 `/done` writes to `output_dir` in the config, `~/brainstorms` unless you change it, and closes the models' tabs. The discussion in the file is copied from the log, not written by a model.
 

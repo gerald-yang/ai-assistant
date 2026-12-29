@@ -185,6 +185,35 @@ class Server(unittest.TestCase):
         self.assertEqual(self.call("POST", path + "/messages", {"text": "x"})["text"], "x")
         self.assertEqual(self.call("GET", path)["round"], 2)
 
+    def test_resume_with_a_seat_that_left_the_config(self):
+        config = Path(self.env["BRAINSTORM_CONFIG"])
+        base = config.read_text()
+        seat = '[[seat]]\nname = "{}"\nargv = {}\nmodel = "m/{}"\neffort = "low"\n'
+        kept = base + seat.format("codex", '["codex"]', "a")
+        config.write_text(kept + seat.format("opencode", '["opencode"]', "b")
+                          + seat.format("mine", '["mycli", "--fast"]', "c") + 'effort_args = ["--think", "{effort}"]\n')
+        self.stop()
+        self.start()
+        path = f"/sessions/{self.new(topic='hello')['id']}"
+        before = self.call("GET", path)["seats"]
+        [stored] = (self.home / "sessions").glob("*/session.json")
+        for old in (False, True):
+            self.stop()
+            config.write_text(kept)
+            info = json.loads(stored.read_text())
+            self.assertEqual(info["models"]["mine"], {"model": "m/c", "effort": "low", "argv": ["mycli", "--fast"],
+                                                      "effort_args": ["--think", "{effort}"]})
+            if old:  # sessions didn't always say how a seat is started
+                info["models"] = {n: {"model": m["model"], "effort": m["effort"]} for n, m in info["models"].items()}
+                stored.write_text(json.dumps(info))
+            self.start()
+            seats = self.call("POST", path + "/resume")["seats"]
+            facts = [[(s["name"], s["model"], s["effort"]) for s in found if not (old and s["name"] == "mine")]
+                     for found in (before, seats)]
+            self.assertEqual(*facts)
+        # A new one still only gets what the config has.
+        self.assertEqual([s["name"] for s in self.new()["seats"]], ["chair", "codex"])
+
     def cli(self, *args):
         done = subprocess.run([sys.executable, CLI, *args], env=self.env, capture_output=True, text=True)
         return done.stdout + done.stderr
