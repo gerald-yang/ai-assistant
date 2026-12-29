@@ -38,6 +38,7 @@ const HELP = {
   "/chair": "/chair Do this: only the chair is woken, for instance to make the changes you agreed on",
   "/summarize": "a summary for you; /summarize share sends it to the models too",
   "/done": "finish: the chair's summary and the whole chat go into a file; /done nosummary skips the summary",
+  "/round": "/round 3 goes to the start of round 3; /round list shows them all",
   "/rename": "/rename New title: only the title changes, not the discussion",
   "/help": "this list",
 };
@@ -257,15 +258,28 @@ const board = {
     const button = el("button", "", `Round ${e.round}`, el("span", "about", timeOf(e)));
     const round = { number: e.round, heading, button };
     button.type = "button";
-    button.onclick = () => {
-      const log = $("log");
-      log.scrollTop += heading.getBoundingClientRect().top - log.getBoundingClientRect().top - 12;
-      this.jump = { round, top: log.scrollTop };
-      this.markRound();
-    };
+    button.onclick = () => this.goToRound(round);
     this.rounds.push(round);
     $("round-list").append(el("li", "", button));
     $("rounds").hidden = false;
+  },
+
+  goToRound(round) {
+    const log = $("log");
+    log.scrollTop += round.heading.getBoundingClientRect().top - log.getBoundingClientRect().top - 12;
+    this.jump = { round, top: log.scrollTop };
+    this.pinned = atEnd(); // now, in case the chat's size changes too
+    this.markRound();
+  },
+
+  // Only on this page, for a screen without room for the list beside the chat.
+  listRounds() {
+    this.showAside(el("ul", "aside round-links", ...this.rounds.map((round) => {
+      const button = el("button", "", `Round ${round.number} · ${round.button.querySelector(".about").textContent}`);
+      button.type = "button";
+      button.onclick = () => this.goToRound(round);
+      return el("li", "", button);
+    })));
   },
 
   // Mark the round being read in the list.
@@ -389,7 +403,11 @@ const board = {
   help() {
     const list = el("dl", "aside help", ...Object.entries(HELP).flatMap(([name, about]) =>
       [el("dt", "", el("code", "", name)), el("dd", "", about)]));
-    $("entries").append(list);
+    this.showAside(list);
+  },
+
+  showAside(node) {
+    $("entries").append(node);
     this.pinned = true;
     $("log").scrollTop = $("log").scrollHeight;
   },
@@ -410,6 +428,20 @@ const board = {
       const task = text.slice("/chair".length).trim();
       if (!task) return this.trouble("Put what the chair should do after it: /chair Do this");
       request = ["/chair", { text: task }];
+    } else if (/^\/round(\s+\S+)?\s*$/.test(typed)) {
+      const which = text.split(/\s+/)[1] ?? "list";
+      const round = this.rounds.find((r) => String(r.number) === which);
+      if (which !== "list" && !round) {
+        return this.trouble(/^\d+$/.test(which) ? `There is no round ${which}. /round list shows them.`
+          : "Put a number after it, or list: /round 3, /round list");
+      }
+      if (which === "list" && !this.rounds.length) return this.trouble("No rounds yet.");
+      this.trouble("");
+      box.value = "";
+      fitHeight(box);
+      if (round) this.goToRound(round);
+      else this.listRounds();
+      return;
     } else if (/^\/[a-z]+(\s+[a-z]+)?\s*$/.test(typed)) {
       const command = text.split(/\s+/).join(" ");
       if (command === "/help") {

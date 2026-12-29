@@ -18,6 +18,7 @@ import tempfile
 import termios
 import time
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
@@ -178,6 +179,42 @@ class BoardTest(unittest.IsolatedAsyncioTestCase):
         await self.type("/chair apply P1")
         await self.until(lambda: self.client.calls == [("/chair", {"text": "apply P1"})]
                          and self.app.query_one(board.Prompt).text == "/chair apply P1")
+
+    async def test_round(self):
+        await self.type("/round list")
+        self.assertIn("No rounds yet", self.text())
+        entries, votes = [entry(1, "human", "hi")], {3: 1}
+        for n in range(1, 5):
+            stamp = datetime(2026, 12, 29, 10, n).astimezone().isoformat()
+            entries.append(entry(len(entries) + 1, "system", kind="round", to="human", round=n, ts=stamp))
+            for _ in range(12):
+                more = {"kind": "vote", "vote": "yes", "proposal": votes[n]} if n in votes else {}
+                entries.append(entry(len(entries) + 1, "codex", f"said in round {n}", round=n, **more))
+        await self.show(*entries)
+        log = self.app.log_view
+        await self.until(lambda: log.max_scroll_y and log.scroll_y == log.max_scroll_y)
+
+        def top():
+            """The first line of the chat that isn't blank."""
+            shown = [w for w in log.children if w.region.bottom > log.region.y and w.region.height]
+            return str(shown[0].render())
+        await self.type("/round 2")
+        await self.until(lambda: "Round 2" in top())
+        self.assertEqual(self.app.query_one(board.Prompt).text, "")
+        await self.show(entry(len(entries) + 1, "codex", "one more"))
+        self.assertIn("Round 2", top())  # still there
+
+        for text in ("/round 9", "/round two", "/round 1 2"):
+            self.app.query_one(board.Prompt).clear()
+            await self.type(text)
+            self.assertEqual(self.app.query_one(board.Prompt).text, text)
+        self.app.query_one(board.Prompt).clear()
+        for text in ("/round list", "/round"):
+            await self.type(text)
+            await self.until(lambda: log.scroll_y == log.max_scroll_y)
+            listed = str(log.children[-1].render())
+            self.assertRegex(listed, r"Round 1 +10:01\nRound 2 +10:02\nRound 3 +10:03 · vote on P1\nRound 4 +10:04\n")
+        self.assertEqual(self.client.calls, [])
 
     async def test_exit(self):
         await self.type("/quit")  # its old name

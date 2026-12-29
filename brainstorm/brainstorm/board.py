@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import threading
 import time
+from datetime import datetime
 
 from . import venv
 from .client import Client, Unreachable
@@ -37,6 +38,7 @@ COMMANDS = {
     "/summarize": "a summary for you; /summarize share sends it to the models too",
     "/done": "finish: the chair's summary and the whole chat go into a file; "
              "/done nosummary skips the summary",
+    "/round": "/round 3 goes to the start of round 3; /round list shows them all",
     "/rename": "/rename New title: only the title changes, not the discussion",
     "/help": "this list",
     "/exit": "close the board; the discussion carries on",
@@ -120,6 +122,7 @@ class Board(App):
         self.client = client
         self.session = session  # the latest snapshot
         self.last = 0
+        self.rounds = {}  # number -> its heading in the chat, when it began, and what it voted on
         self.escaped = 0
         self.connected = True
 
@@ -173,7 +176,12 @@ class Board(App):
             self.session = data
         elif data["seq"] > self.last:
             self.last = data["seq"]
-            await self.log_view.mount(*self.widgets(data))
+            widgets = self.widgets(data)
+            if data["kind"] == "round":
+                self.rounds[data["round"]] = {"heading": widgets[0], "began": data.get("ts"), "vote": None}
+            elif data["kind"] == "vote" and data.get("round") in self.rounds:
+                self.rounds[data["round"]]["vote"] = data["proposal"]
+            await self.log_view.mount(*widgets)
         self.refresh_status()
 
     def lost(self):
@@ -314,6 +322,10 @@ class Board(App):
             self.send("/chair", {"text": text[len(word):].strip()}, draft=message.text)
             prompt.clear()
             return
+        if word == "/round" and len(rest) < 2:
+            if self.go_to_round(*rest):
+                prompt.clear()
+            return
         if word not in COMMANDS or (rest and rest != [OPTIONS.get(word)]):
             self.notify(f"No such command: {text[:60]}. /help lists them. "
                         "To send it as a message, put a space in front.", severity="warning")
@@ -323,8 +335,7 @@ class Board(App):
             lines = [f"{name:<12} {about}" for name, about in COMMANDS.items()]
             lines += ["", "Ctrl+G opens the tab of a model that needs you.",
                       "Shift+Enter or Ctrl+J starts a new line."]
-            self.log_view.mount(Static(Text("\n".join(lines)), classes="who aside"))
-            self.log_view.anchor()
+            self.tell(lines)
         elif word == "/exit":
             self.exit()
         elif word == "/summarize":
@@ -333,6 +344,30 @@ class Board(App):
             self.send("/finish", {"summary": not rest})
         else:
             self.send(word)
+
+    def tell(self, lines):
+        """Show something in the chat that isn't part of the discussion."""
+        self.log_view.mount(Static(Text("\n".join(lines)), classes="who aside"))
+        self.log_view.anchor()
+
+    def go_to_round(self, which="list"):
+        """Go to a round, or list them all. Returns whether that worked."""
+        if which == "list":
+            lines = []
+            for number, r in self.rounds.items():
+                began = datetime.fromisoformat(r["began"]).astimezone().strftime("%H:%M")
+                lines.append(f"Round {number:<4}{began}" + (f" · vote on P{r['vote']}" if r["vote"] else ""))
+            self.tell([*lines, "", "/round 3 goes to round 3."] if lines else ["No rounds yet."])
+            return True
+        if not which.isdecimal():
+            self.notify("Put a number after it, or list: /round 3, /round list", severity="warning")
+            return False
+        if not (found := self.rounds.get(int(which))):
+            self.notify(f"There is no round {which}. /round list shows them.", severity="warning")
+            return False
+        self.log_view.release_anchor()  # or it would go back to the end
+        self.log_view.scroll_to_widget(found["heading"], top=True, animate=False)
+        return True
 
     @work(thread=True)
     def send(self, path, body=None, draft=None, method="POST"):

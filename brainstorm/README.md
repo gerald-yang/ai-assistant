@@ -18,6 +18,7 @@ The models open in tabs beside it. Type a topic, and they discuss it until they 
 | `/chair Do this` | Wake only the chair, for instance to make the changes you agreed on. It reports back, and nobody else is woken until you speak; what you say to everyone meanwhile is discussed after the report. Not during a round: wait for its end, or `/stop` first |
 | `/summarize` | A summary for you. `/summarize share` sends it to the models too |
 | `/done` | Finish. The chair writes a summary, and it goes into a file above the whole discussion. `/done nosummary` skips the summary |
+| `/round 3` | Go to the start of round 3. `/round list` shows them all, and goes back to the end |
 | `/rename New title` | Change the title, for instance when the first message was long. The discussion isn't affected |
 | Ctrl+G | Open the tab of a model that needs you |
 | `/exit`, or Ctrl+Q | Close the board. The discussion carries on |
@@ -52,7 +53,7 @@ This opens the board in your browser, and shows the address and a QR code for yo
 
 - Enter sends and Shift+Enter starts a new line; on a phone Enter starts a new line and the button sends. The terminal board's commands, like `/summarize share`, work in the message box too.
 - Click or tap the title to change it.
-- The rounds are listed on the right, if the window is wide enough. Click one to go to it.
+- The rounds are listed on the right, if the window is wide enough. Click one to go to it. On a phone, send `/round list` and tap one.
 - A session started here opens its models in a Herdr space of its own. If a model needs you, for instance to sign in, the page says so, but you answer in its Herdr tab.
 
 

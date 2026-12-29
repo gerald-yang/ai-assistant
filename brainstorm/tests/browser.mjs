@@ -270,7 +270,7 @@ try {
   await send("Input.insertText", { text: "/help" });
   await key("Enter");
   await check("/help lists the commands", `document.querySelector(".help").innerText.includes("/summarize share")
-    && document.querySelectorAll(".help dt").length === 7 && ${atEnd}
+    && document.querySelectorAll(".help dt").length === 8 && ${atEnd}
     && document.getElementById("message").value === "" && ${text("trouble")} === ""`);
   await shot("help");
   await size(390, 780, true);
@@ -279,6 +279,32 @@ try {
   await sleep(300);
   await check("/help isn't sent to anyone", `document.querySelectorAll(".entry").length === window.before
     && ${text("hint")}.startsWith("Stopped")`);
+  await send("Input.insertText", { text: "/round 99" });
+  await key("Enter");
+  await check("/round needs a round there is", `${text("trouble")}.includes("no round 99")`);
+  await page(`document.getElementById("message").value = ""`);
+  await send("Input.insertText", { text: "/round 1" });
+  await key("Enter");
+  await sleep(200); // the message above the box is gone, which changes the chat's size
+  await check("/round goes to a round", `(() => {
+    const top = document.querySelector("#entries .round").getBoundingClientRect().top;
+    const log = document.getElementById("log").getBoundingClientRect().top;
+    return top >= log && top < log + 40 && ${text("trouble")} === "" && document.getElementById("message").value === ""; })()`);
+  await size(390, 780, true);
+  await send("Input.insertText", { text: "/round list" });
+  await page(`document.getElementById("composer").requestSubmit()`);
+  await check("/round list lists them, also on a phone", `(() => {
+    const listed = [...document.querySelectorAll(".round-links button")].map((b) => b.innerText);
+    return listed.length > 3 && listed.length === document.querySelectorAll("#round-list button").length
+      && /^Round 3 .*vote on P1/.test(listed[2]) && ${atEnd}; })()`);
+  await shot("phone-rounds");
+  await page(`document.querySelectorAll(".round-links button")[1].click()`);
+  await check("and each one can be tapped", `(() => {
+    const top = document.querySelectorAll("#entries .round")[1].getBoundingClientRect().top;
+    const log = document.getElementById("log").getBoundingClientRect().top;
+    return top >= log && top < log + 40; })()`);
+  await size(1200, 800);
+  await check("none of it is sent", `document.querySelectorAll(".entry").length === window.before`);
   await send("Input.insertText", { text: "/rename Caching the results" });
   await key("Enter");
   await check("/rename changes the title", `${text("topic")} === "Caching the results"
