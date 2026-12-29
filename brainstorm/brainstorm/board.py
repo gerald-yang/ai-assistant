@@ -112,6 +112,9 @@ class Board(App):
     """
     BINDINGS = [
         Binding("ctrl+g", "go", "Go to the tab that needs you", priority=True),
+        # Herdr has to let these two through: see "terminal" in herdr/keys.json.
+        Binding("alt+shift+j", "scroll_chat(3)", "Scroll down", priority=True),
+        Binding("alt+shift+k", "scroll_chat(-3)", "Scroll up", priority=True),
         Binding("escape", "escape", "Stop", priority=True),
         Binding("ctrl+q", "quit", "Quit", priority=True),
     ]
@@ -334,6 +337,7 @@ class Board(App):
         if word == "/help":
             lines = [f"{name:<12} {about}" for name, about in COMMANDS.items()]
             lines += ["", "Ctrl+G opens the tab of a model that needs you.",
+                      "Alt+Shift+J and Alt+Shift+K scroll the chat down and up.",
                       "Shift+Enter or Ctrl+J starts a new line."]
             self.tell(lines)
         elif word == "/exit":
@@ -365,9 +369,15 @@ class Board(App):
         if not (found := self.rounds.get(int(which))):
             self.notify(f"There is no round {which}. /round list shows them.", severity="warning")
             return False
-        self.log_view.release_anchor()  # or it would go back to the end
-        self.log_view.scroll_to_widget(found["heading"], top=True, animate=False)
+        self.scroll_chat(found["heading"].virtual_region.y - 1)  # with the blank line above it
         return True
+
+    def scroll_chat(self, line):
+        """Put this line of the chat at the top. At its end, it follows new messages again."""
+        if line >= self.log_view.max_scroll_y:
+            self.log_view.anchor()
+        else:
+            self.log_view.scroll_to(y=line, animate=False)
 
     @work(thread=True)
     def send(self, path, body=None, draft=None, method="POST"):
@@ -392,6 +402,9 @@ class Board(App):
         else:
             self.escaped = time.monotonic()
             self.notify("Press Esc again to stop everyone.", timeout=2)
+
+    def action_scroll_chat(self, lines):
+        self.scroll_chat(self.log_view.scroll_y + lines)
 
     def action_go(self):
         seat = next((s for s in self.session.get("seats", []) if s["state"] == "blocked"), None)

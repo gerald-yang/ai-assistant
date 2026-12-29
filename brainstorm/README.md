@@ -20,6 +20,7 @@ The models open in tabs beside it. Type a topic, and they discuss it until they 
 | `/done` | Finish. The chair writes a summary, and it goes into a file above the whole discussion. `/done nosummary` skips the summary |
 | `/round 3` | Go to the start of round 3. `/round list` shows them all, and goes back to the end |
 | `/rename New title` | Change the title, for instance when the first message was long. The discussion isn't affected |
+| Alt+Shift+J, Alt+Shift+K | Scroll the chat down or up. Herdr swaps panes with them unless its `keys.json` leaves them to terminals, as `herdr/keys.json` here does |
 | Ctrl+G | Open the tab of a model that needs you |
 | `/exit`, or Ctrl+Q | Close the board. The discussion carries on |
 

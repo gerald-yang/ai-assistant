@@ -214,6 +214,33 @@ class BoardTest(unittest.IsolatedAsyncioTestCase):
             await self.until(lambda: log.scroll_y == log.max_scroll_y)
             listed = str(log.children[-1].render())
             self.assertRegex(listed, r"Round 1 +10:01\nRound 2 +10:02\nRound 3 +10:03 · vote on P1\nRound 4 +10:04\n")
+
+        # A round that begins on the last screen: the chat is at its end, and follows it.
+        seq = self.app.last + 1
+        await self.show(entry(seq, "system", kind="round", to="human", round=5, ts=stamp))
+        await self.type("/round 5")
+        before = log.max_scroll_y
+        await self.show(entry(seq + 1, "codex", "said in round 5", round=5))
+        await self.until(lambda: log.scroll_y == log.max_scroll_y > before)
+        self.assertEqual(self.client.calls, [])
+
+    async def test_keys_that_scroll(self):
+        await self.show(*(entry(n, "codex", f"message {n}") for n in range(1, 40)))
+        log = self.app.log_view
+        await self.until(lambda: log.max_scroll_y and log.scroll_y == log.max_scroll_y)
+        end = log.scroll_y
+        self.app.query_one(board.Prompt).insert("a draft")
+        await self.pilot.press("alt+shift+k", "alt+shift+k")
+        await self.until(lambda: log.scroll_y == end - 6)
+        await self.show(entry(40, "codex", "one more"))
+        self.assertEqual(log.scroll_y, end - 6)  # still there
+        await self.pilot.press("alt+shift+j")
+        await self.until(lambda: log.scroll_y == end - 3)
+        await self.pilot.press(*["alt+shift+j"] * 5)
+        await self.until(lambda: log.scroll_y == log.max_scroll_y)
+        await self.show(entry(41, "codex", "and another"))
+        await self.until(lambda: log.scroll_y == log.max_scroll_y > end + 3)  # it follows the end again
+        self.assertEqual(self.app.query_one(board.Prompt).text, "a draft")
         self.assertEqual(self.client.calls, [])
 
     async def test_exit(self):
