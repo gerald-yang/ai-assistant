@@ -112,6 +112,7 @@ function status(s) {
   return [s.state === "finishing" ? "finishing" : `discussing, round ${s.round}`, "live"];
 }
 
+const titleOf = (s) => oneLine(s.topic) || "No topic yet";
 let listed = "";
 
 async function refreshList() {
@@ -130,11 +131,17 @@ async function refreshList() {
   $("session-list").replaceChildren(...sessions.map((s) => {
     const [text, style] = status(s);
     const day = new Date(s.created).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-    const link = el("a", "", el("span", "title", oneLine(s.topic) || "No topic yet"),
+    const topic = titleOf(s);
+    const link = el("a", "", el("span", "title", topic),
       el("span", "about", `${day} · `, el("span", style, text), ` · ${s.folder.split("/").pop()}`));
     link.href = `#/s/${s.id}`;
     if (s.id === board.id) link.setAttribute("aria-current", "page");
-    return el("li", "", link);
+    const remove = el("button", "remove", "×");
+    remove.type = "button";
+    remove.title = "Remove";
+    remove.setAttribute("aria-label", `Remove ${topic}`);
+    remove.onclick = () => askToRemove(s);
+    return el("li", "", link, remove);
   }));
 }
 
@@ -693,6 +700,41 @@ for (const [id, summary] of [["finish-summary", true], ["finish-plain", false]])
 function closeDialogs() {
   for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
 }
+
+// Removes a session and its chat for good. One that is running is ended first.
+function askToRemove(session, trouble = "") {
+  const path = `/sessions/${encodeURIComponent(session.id)}`;
+  $("remove-topic").textContent = titleOf(session);
+  $("remove-what").textContent = session.running
+    ? "It's still running: its models stop and their tabs close. The chat is removed for good, without a summary or a file."
+    : session.file ? `The chat is removed for good. The file it was saved to stays: ${session.file}`
+      : "The chat isn't saved in a file. Once it's removed, it can't be brought back.";
+  $("remove-trouble").textContent = trouble;
+  $("remove-yes").textContent = session.running ? "Stop and remove" : "Remove";
+  button("remove-yes", async () => {
+    $("remove-trouble").textContent = "";
+    try {
+      const now = await call(path);
+      if (now.running !== session.running) {
+        askToRemove(now, now.running ? "It was resumed meanwhile." : "It ended meanwhile.");
+        return;
+      }
+      if (now.running) await post(`${path}/kill`);
+      await call(path, { method: "DELETE" });
+    } catch (error) {
+      if (error.status !== 404) { // or somebody else has removed it
+        $("remove-trouble").textContent = error instanceof Refused ? error.message : "The server isn't answering. Try again.";
+        return;
+      }
+    }
+    $("remove").close();
+    if (board.id === session.id) location.replace("#/");
+    else refreshList();
+  });
+  if (!$("remove").open) $("remove").showModal();
+}
+
+$("remove-cancel").onclick = () => $("remove").close();
 
 // Shows a box for each role. `save` gets one that was changed, null for the config's, and
 // returns what went wrong, if anything did.

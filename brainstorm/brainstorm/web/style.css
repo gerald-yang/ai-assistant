@@ -42,10 +42,15 @@ textarea { resize: none; display: block; }
 #new { font-size: .9rem; padding: .2rem .7rem; }
 #signout { font-size: .85rem; padding: .2rem .6rem; margin: 1.5rem 1rem; }
 #no-sessions { padding: .5rem 1rem; color: var(--quiet); }
-#session-list a { display: block; padding: .65rem 1rem .65rem calc(1rem - 3px); color: inherit; text-decoration: none;
+#session-list li { position: relative; }
+#session-list a { display: block; padding: .65rem 3rem .65rem calc(1rem - 3px); color: inherit; text-decoration: none;
   border-left: 3px solid transparent; }
 #session-list a:hover { background: var(--ground); }
 #session-list a[aria-current] { background: var(--ground); border-left-color: var(--accent); }
+#session-list .remove { position: absolute; top: .35rem; right: .4rem; width: 2.25rem; height: 2.25rem; padding: 0;
+  border: 0; font-size: 1.2rem; line-height: 1; color: var(--quiet); }
+#session-list .remove:hover { color: var(--no); }
+#session-list :focus-visible { outline-offset: -2px; }
 .title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
   overflow-wrap: anywhere; line-height: 1.35; }
 .about { font-size: .85rem; color: var(--quiet); }
@@ -130,9 +135,9 @@ textarea { resize: none; display: block; }
 #hint { font-size: .9rem; margin-top: .3rem; overflow-wrap: anywhere; }
 #hint.bad { color: var(--no); } #hint.you { color: var(--warn); }
 
-#trouble, #start-trouble, #roles-trouble { color: var(--no); overflow-wrap: anywhere; }
+#trouble, #start-trouble, #roles-trouble, #remove-trouble { color: var(--no); overflow-wrap: anywhere; }
 #trouble { font-size: .9rem; margin-top: .3rem; }
-#trouble:empty, #start-trouble:empty, #roles-trouble:empty { display: none; }
+#trouble:empty, #start-trouble:empty, #roles-trouble:empty, #remove-trouble:empty { display: none; }
 #composer { position: relative; display: flex; gap: .6rem; align-items: flex-end; margin-top: .6rem; }
 #commands { position: absolute; z-index: 1; bottom: calc(100% + .4rem); left: 0; right: 0; max-height: 45dvh; overflow-y: auto;
   background: var(--ground); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 16px rgb(0 0 0 / .18); }
@@ -166,6 +171,9 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
 dialog[open] { display: grid; gap: .7rem; }
 dialog h2 { font-size: 1.1rem; }
 dialog button { padding: .55rem; }
+#remove-topic { font-weight: 600; }
+#remove-what { overflow-wrap: anywhere; }
+#remove-yes { background: var(--no); border-color: var(--no); }
 #roles { width: 38rem; max-width: min(38rem, calc(100vw - 2rem)); }
 #roles-title { outline: 0; }
 #roles > p:not([role]) { font-size: .9rem; color: var(--quiet); }

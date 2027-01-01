@@ -3,7 +3,7 @@
 // Prints {"check name": true or what was wrong}.
 
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -504,6 +504,61 @@ try {
   await size(1200, 800);
   await goTo(`#/s/${given.running}`);
   await check("back to the discussion", `${text("topic")}.includes("Caching") && ${visible("composer")}`);
+
+  // Removing sessions from the list.
+  const listed = (topic) => `document.getElementById("session-list").innerText.includes(${JSON.stringify(topic)})`;
+  const askToRemove = async (topic) => {
+    await check(`${topic} is listed`, listed(topic));
+    await page(`(() => { for (const one of document.querySelectorAll("#session-list .remove")) one.id = "";
+      [...document.querySelectorAll("#session-list li")].find((li) => li.innerText.includes(${JSON.stringify(topic)}))
+        .querySelector(".remove").id = "remove-it"; })()`);
+    await tapInto("remove-it");
+  };
+  const asked = `document.getElementById("remove").open`;
+  const api = (path, method, body = {}) => page(`fetch("/api/v1${path}", { method: "${method}",
+    headers: { "Content-Type": "application/json" }, body: ${JSON.stringify(JSON.stringify(body))} }).then((r) => r.status)`);
+  await askToRemove("My patch");
+  await check("removing asks first", `${asked} && ${text("remove-topic")} === "My patch"
+    && ${text("remove-what")}.includes("isn't saved in a file") && document.activeElement.id === "remove-cancel"`);
+  await shot("remove");
+  await tapInto("remove-cancel");
+  await check("and can be called off", `!${asked} && ${listed("My patch")}`);
+  await askToRemove("My patch");
+  await api(`/sessions/${given.long}/resume`, "POST");
+  await tapInto("remove-yes");
+  await check("it asks again if it was resumed meanwhile", `${asked} && ${text("remove-what")}.includes("still running")
+    && ${text("remove-yes")} === "Stop and remove" && ${text("remove-trouble")} !== ""`);
+  await shot("remove-running");
+  await tapInto("remove-yes");
+  await check("a running one is stopped and removed", `!${asked} && !${listed("My patch")}`);
+  await check("for good", `fetch("/api/v1/sessions/${given.long}").then((r) => r.status === 404)`);
+  await check("the open discussion stays", `${text("topic")}.includes("Caching") && ${visible("composer")}`);
+
+  await askToRemove("Started on the web");
+  await check("it says that the file stays", `/stays: \\/.+\\.md$/.test(${text("remove-what")})`);
+  const file = (await page(text("remove-what"))).split("stays: ")[1];
+  await tapInto("remove-yes");
+  await check("a finished one is removed", `!${asked} && !${listed("Started on the web")}`);
+  results["and its file does stay"] = existsSync(file) || `no ${file}`;
+
+  await goTo(`#/s/${given.hostile}`);
+  await check("the one to remove is open", `${text("topic")}.includes("Hostile") && ${visible("composer")}`);
+  await askToRemove("Hostile");
+  await api(`/sessions/${given.hostile}/kill`, "POST");
+  await api(`/sessions/${given.hostile}`, "DELETE");
+  await tapInto("remove-yes");
+  await check("one that is gone already is no problem", `!${asked} && !${listed("Hostile")}`);
+  await check("an open one is left", `location.hash === "#/" && ${visible("pick")} && !${visible("composer")}`);
+
+  await size(390, 780, true);
+  await askToRemove("Caching");
+  await check("it works on a phone", `${asked} && document.getElementById("remove").getBoundingClientRect().right <= 390`);
+  await shot("phone-remove");
+  await tapInto("remove-cancel");
+  await shot("phone-list-remove");
+  await size(1200, 800);
+  await goTo(`#/s/${given.running}`);
+  await check("the last one is back", `${text("topic")}.includes("Caching") && ${visible("composer")}`);
   process.kill(given.server, "SIGTERM");
   await check("it says when the server is gone", `${text("hint")}.includes("isn't answering")`);
   results["no errors on the page"] = !problems.length || problems.join("\n");
