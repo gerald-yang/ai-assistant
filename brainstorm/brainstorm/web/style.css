@@ -59,13 +59,17 @@ textarea { resize: none; display: block; }
 
 #rounds { width: 11rem; background: var(--panel); border-left: 1px solid var(--line); overflow-y: auto; }
 #rounds h2 { font-size: 1.05rem; color: var(--accent); padding: .95rem 1rem .8rem; }
-#round-list { list-style: none; margin: 0; padding: 0; }
-#round-list button { display: block; width: 100%; padding: .5rem 1rem .5rem calc(1rem - 3px); color: inherit;
+.round-list { list-style: none; margin: 0; padding: 0; }
+.round-list button { display: block; width: 100%; padding: .5rem 1rem .5rem calc(1rem - 3px); color: inherit;
   text-align: left; line-height: 1.35; border: 0; border-left: 3px solid transparent; border-radius: 0; }
-#round-list button:hover { background: var(--ground); }
-#round-list button[aria-current] { background: var(--ground); border-left-color: var(--accent); }
-#round-list button:focus-visible { outline-offset: -2px; }
-#round-list .about { display: block; }
+.round-list button:hover { background: var(--ground); }
+.round-list button[aria-current] { background: var(--ground); border-left-color: var(--accent); }
+.round-list button:focus-visible { outline-offset: -2px; }
+.round-list .about { display: block; }
+#rounds-menu { width: 20rem; }
+#rounds-menu .round-list button[aria-current] { background: var(--panel); }
+#rounds-menu ol { max-height: 60dvh; overflow-y: auto; }
+#show-rounds { display: none; font-size: .9rem; padding: .3rem .7rem; }
 
 #board { display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); position: relative; min-width: 0; min-height: 0; }
 #top { display: flex; gap: .75rem; align-items: center; padding: .7rem 1.5rem; border-bottom: 1px solid var(--line); }
@@ -180,14 +184,17 @@ dialog button { padding: .55rem; }
 #role-list { display: grid; gap: .7rem; min-width: 0; }
 #role-list textarea { display: block; margin-top: .2rem; max-height: 30vh; overflow-y: auto; }
 
-@media (max-width: 64rem) { #rounds { display: none; } }
+@media (max-width: 64rem) {
+  #rounds { display: none; }
+  #show-rounds { display: block; }
+}
 @media (max-width: 48rem) {
   #app { grid-template-columns: minmax(0, 1fr); }
   #sessions { border-right: 0; }
   #app.open #sessions, #app:not(.open) #board { display: none; }
   .back { display: inline-block; }
   #actions button { padding: .5rem .8rem; }
-  #top { padding: .5rem 1rem; } #entries { padding: 0 1rem 1rem; }
+  #top { padding: .5rem 1rem; gap: .4rem; } #edit { padding: .4rem; margin-right: -.4rem; } .back { padding-right: .4rem; } #entries { padding: 0 1rem 1rem; }
   #bottom { padding-left: 1rem; padding-right: 1rem; }
   #session-list a { padding-top: .8rem; padding-bottom: .8rem; }
 }

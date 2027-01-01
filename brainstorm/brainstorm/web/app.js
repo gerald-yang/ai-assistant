@@ -180,7 +180,7 @@ const board = {
     $("round-list").replaceChildren();
     this.rounds = [];
     this.jump = null;
-    $("rounds").hidden = true;
+    $("rounds").hidden = $("show-rounds").hidden = true;
     $("newest").hidden = true;
     $("app").classList.toggle("open", Boolean(id));
     $("top").hidden = $("bottom").hidden = true;
@@ -273,7 +273,7 @@ const board = {
     button.onclick = () => this.goToRound(round);
     this.rounds.push(round);
     $("round-list").append(el("li", "", button));
-    $("rounds").hidden = false;
+    $("rounds").hidden = $("show-rounds").hidden = false;
   },
 
   goToRound(round) {
@@ -284,7 +284,22 @@ const board = {
     this.markRound();
   },
 
-  // Only on this page, for a screen without room for the list beside the chat.
+  // The same list over the chat, for a screen without room for it beside the chat.
+  openRounds() {
+    const menu = $("rounds-menu");
+    menu.querySelector("ol").replaceChildren(...this.rounds.map((round) => {
+      const button = round.button.cloneNode(true);
+      button.autofocus = button.hasAttribute("aria-current"); // which brings it into view
+      button.onclick = () => {
+        menu.close();
+        this.goToRound(round);
+      };
+      return el("li", "", button);
+    }));
+    menu.showModal();
+  },
+
+  // For /round list. Only on this page.
   listRounds() {
     this.showAside(el("ul", "aside round-links", ...this.rounds.map((round) => {
       const button = el("button", "", `Round ${round.number} · ${round.button.querySelector(".about").textContent}`);
@@ -695,6 +710,8 @@ button("next", () => board.act("/next"));
 button("resume", async () => {
   if (await board.act("/resume")) board.load();
 });
+$("show-rounds").onclick = () => board.openRounds();
+$("rounds-back").onclick = () => $("rounds-menu").close();
 $("done").onclick = () => $("finish").showModal();
 $("finish-cancel").onclick = () => $("finish").close();
 for (const [id, summary] of [["finish-summary", true], ["finish-plain", false]]) {

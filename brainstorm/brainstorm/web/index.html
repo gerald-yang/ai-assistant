@@ -35,6 +35,7 @@
         <form id="rename" hidden><input id="title" aria-label="Title" maxlength="200" autocomplete="off" enterkeyhint="done"></form>
         <p id="phase"></p>
       </div>
+      <button id="show-rounds" type="button" aria-haspopup="dialog" hidden>Rounds</button>
       <button id="edit" type="button" aria-label="Rename">✎</button>
     </header>
     <div id="log" tabindex="0" aria-label="Discussion"><div id="entries"></div></div>
@@ -73,9 +74,15 @@
   </main>
   <nav id="rounds" aria-labelledby="rounds-title" hidden>
     <h2 id="rounds-title">Rounds</h2>
-    <ol id="round-list"></ol>
+    <ol id="round-list" class="round-list"></ol>
   </nav>
 </div>
+
+<dialog id="rounds-menu" aria-labelledby="rounds-menu-title">
+  <h2 id="rounds-menu-title">Rounds</h2>
+  <ol class="round-list"></ol>
+  <button id="rounds-back" type="button">Go back</button>
+</dialog>
 
 <dialog id="roles" aria-labelledby="roles-title">
   <h2 id="roles-title" tabindex="-1" autofocus>Roles</h2>

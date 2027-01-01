@@ -58,7 +58,7 @@ This opens the board in your browser, and shows the address and a QR code for yo
 - Click or tap the title to change it.
 - The × beside a brainstorm in the list removes it and its chat for good, after asking. A running one is stopped first. A file that `/finish` saved stays.
 - "Roles…" shows each model's role in a box to change it. It's in the form for a new brainstorm too, for the first round.
-- The rounds are listed on the right, if the window is wide enough. Click one to go to it. On a phone, send `/round list` and tap one.
+- The rounds are listed on the right, if the window is wide enough. Click one to go to it. In a narrower one, as on a phone, the "Rounds" button at the top lists them.
 - A session started here opens its models in a Herdr space of its own. If a model needs you, for instance to sign in, the page says so, but you answer in its Herdr tab.
 
 

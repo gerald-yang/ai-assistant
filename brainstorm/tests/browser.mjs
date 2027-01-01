@@ -148,6 +148,7 @@ try {
     const rounds = [...document.querySelectorAll("#rounds button")].map((b) => b.innerText);
     return ${visible("rounds")} && rounds.length === 3 && rounds.every((r, i) => r.startsWith("Round " + (i + 1)))
       && rounds[2].includes("vote on P1") && !rounds[0].includes("vote"); })()`);
+  await check("beside the chat they need no button", `!${visible("show-rounds")}`);
   await check("the newest round is marked at the end", `${currentRound} === "Round 3"`);
   await page(`document.querySelector("#rounds button").click()`);
   await check("a click on a round moves the chat to it", `(() => {
@@ -168,6 +169,27 @@ try {
   await shot("phone-dark");
   await scheme("light");
   await check("a phone shows the board alone", `${visible("board")} && !${visible("sessions")} && !${visible("rounds")}`);
+  await check("with a button for the rounds", `${visible("show-rounds")} && ${inView("show-rounds")}`);
+  await check("which leaves the state on one line", `document.getElementById("phase").getBoundingClientRect().height < 30`, 1000);
+  await tapInto("show-rounds");
+  await check("which lists them over the chat", `(() => {
+    const menu = document.getElementById("rounds-menu"), box = menu.getBoundingClientRect();
+    const listed = [...menu.querySelectorAll("li button")];
+    return menu.open && box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight
+      && listed.length === 3 && listed[2].innerText.includes("vote on P1")
+      && listed.findIndex((b) => b.hasAttribute("aria-current")) === 2; })()`);
+  await shot("phone-rounds-menu");
+  await page(`document.querySelector("#rounds-menu li button").id = "first-round"`);
+  await tapInto("first-round");
+  await check("a tap on one goes there and closes the list", `(() => {
+    const top = document.querySelector("#entries .round").getBoundingClientRect().top;
+    const log = document.getElementById("log").getBoundingClientRect().top;
+    return !document.getElementById("rounds-menu").open && top >= log && top < log + 60; })()`);
+  await tapInto("show-rounds");
+  await check("the round being read is marked", `document.querySelector("#rounds-menu [aria-current]")?.innerText.startsWith("Round 1")`);
+  await tapInto("rounds-back");
+  await check("the list can be closed again", `!document.getElementById("rounds-menu").open`);
+  await page(`document.getElementById("log").scrollTop = 1e9`);
   await check("nothing sticks out on a phone", `document.documentElement.scrollWidth <= 390`);
   await check("a phone shows the topic and the seats", `${inView("top")} && ${inView("bottom")}`);
   await shot("phone");
@@ -183,7 +205,7 @@ try {
       return last?.left >= 0 && last.right <= innerWidth && last.bottom <= innerHeight
         && document.documentElement.scrollWidth <= innerWidth
         && document.documentElement.scrollHeight <= innerHeight; })()`, 3000);
-    await check(`no list without rounds at ${width}`, `!${visible("rounds")}`);
+    await check(`no list without rounds at ${width}`, `!${visible("rounds")} && !${visible("show-rounds")}`);
     await shot(`long-${width}`);
     await goTo("#/");
   }
@@ -478,6 +500,12 @@ try {
     && ${text("hint")}.startsWith("Finished. Saved to /") && !${visible("composer")} && !${visible("resume")}`);
   await check("the list says so at once", `document.querySelector("#session-list [aria-current]").innerText.includes("finished")`, 1500);
   await shot("finished");
+  await size(390, 780, true);
+  await tapInto("show-rounds");
+  await check("the rounds of a finished one are listed too", `document.getElementById("rounds-menu").open
+    && document.querySelectorAll("#rounds-menu li").length > 0`);
+  await tapInto("rounds-back");
+  await size(1200, 800);
   await goTo(`#/s/${given.hostile}`);
   await check("a stopped session can be resumed", `${visible("resume")} && !${visible("composer")}`);
   await tapInto("resume");
