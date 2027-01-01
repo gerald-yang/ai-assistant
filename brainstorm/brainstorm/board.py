@@ -39,6 +39,7 @@ COMMANDS = {
     "/chair": "/chair Do this: only the chair is woken, for instance to make the changes you agreed on",
     "/finish": "end the brainstorm: the chair's summary and the whole chat go into a file; "
              "/finish nosummary skips the summary",
+    "/terminate": "end the brainstorm without a summary or a file, and close the board; it can be resumed",
     "/round": "/round 3 goes to the start of round 3; /round list shows them all",
     "/role": "/role codex Doubt everything: codex's role from its next turn on; /role codex default undoes it; "
              "/role shows all roles",
@@ -423,6 +424,8 @@ class Board(App):
             self.exit()
         elif word == "/finish":
             self.send("/finish", {"summary": not rest})
+        elif word == "/terminate":
+            self.terminate()
         else:
             self.send(word)
 
@@ -477,6 +480,16 @@ class Board(App):
             self.client.call(method, f"/sessions/{self.session['id']}{path}", body)
         except BoardError as e:
             self.call_from_thread(self.refused, str(e), draft)
+
+    @work(thread=True)
+    def terminate(self):
+        """End the brainstorm, and with it the board, which returns how the session was left."""
+        try:
+            left = self.client.call("POST", f"/sessions/{self.session['id']}/kill")
+        except BoardError as e:
+            self.call_from_thread(self.refused, str(e), None)
+        else:
+            self.call_from_thread(self.exit, left)
 
     def refused(self, why, draft):
         self.notify(f"Not sent: {why}" if draft else why, severity="error")
@@ -560,8 +573,9 @@ def open_board(session_id=None, seats=None):
             "folder": os.getcwd(), "seats": seats, "space": own_space()})
     name_tab()
     board = Board(client, session)
-    board.run()
-    if board.session["state"] == "finished":
-        print(f"Saved to {board.session.get('file')}")
+    left = board.run() or board.session
+    if left["state"] == "finished":
+        print(f"Saved to {left.get('file')}")
     else:
-        print(f"The session is still open. To come back:\nbrainstorm --session {session['id']}")
+        now = "Terminated, without a file." if left["state"] == "killed" else "The session is still open."
+        print(f"{now} To come back:\nbrainstorm --session {session['id']}")

@@ -273,7 +273,7 @@ try {
   await send("Input.insertText", { text: "/help" });
   await key("Enter");
   await check("/help lists the commands", `document.querySelector(".help").innerText.includes("/finish nosummary")
-    && document.querySelectorAll(".help dt").length === 8 && ${atEnd}
+    && document.querySelectorAll(".help dt").length === 9 && ${atEnd}
     && document.getElementById("message").value === "" && ${text("trouble")} === ""`);
   await shot("help");
   await size(390, 780, true);
@@ -289,7 +289,7 @@ try {
   };
   const holds = (typed) => `document.getElementById("message").value === ${JSON.stringify(typed)}`;
   await type("/");
-  await check("/ lists the commands", `${offered} === "[/stop] /next /chair /finish /round /role /rename /help"
+  await check("/ lists the commands", `${offered} === "[/stop] /next /chair /finish /terminate /round /role /rename /help"
     && ${inView("commands")} && document.getElementById("commands").getBoundingClientRect().bottom
       <= document.getElementById("message").getBoundingClientRect().top
     && document.getElementById("message").getAttribute("aria-activedescendant") === "command-stop"`);
@@ -482,6 +482,19 @@ try {
   await check("a stopped session can be resumed", `${visible("resume")} && !${visible("composer")}`);
   await tapInto("resume");
   await check("and takes messages again", `${visible("composer")} && ${text("phase")}.includes("waiting for you")`);
+  await page(`window.hints = []; new MutationObserver(() => window.hints.push(${text("hint")}))
+    .observe(document.getElementById("hint"), { childList: true, characterData: true, subtree: true })`);
+  await type("/terminate");
+  await key("Enter");
+  await check("/terminate stops it without a file", `${visible("resume")} && !${visible("composer")} && ${holds("")}
+    && ${text("hint")}.startsWith("This session isn't running") && ${text("trouble")} === ""`);
+  await sleep(500); // the stream ends too
+  await check("and that isn't taken for a lost connection", `!window.hints.some((hint) => hint.includes("isn't answering"))`, 100);
+  await check("the chat stays", `${text("entries")}.includes("the end of it") && fetch("/api/v1/sessions/${given.hostile}")
+    .then((r) => r.json()).then((s) => s.state === "killed" && !s.file)`);
+  await shot("terminated");
+  await tapInto("resume");
+  await check("and it can be resumed", `${visible("composer")} && ${text("phase")}.includes("waiting for you")`);
   await size(390, 780, true);
 
   requested.length = 0;

@@ -18,6 +18,7 @@ This tab is now called "chat board". Beside it open a tab "chair", and a tab "se
 | `/next` | Don't wait any longer: end this round, or start another |
 | `/chair Do this` | Wake only the chair, for instance to make the changes you agreed on. It reports back, and nobody else is woken until you speak; what you say to everyone meanwhile is discussed after the report. Not during a round: wait for its end, or `/stop` first. For a summary so far, ask for one here; the other models see the report, so have it put into a file if they shouldn't read it |
 | `/finish` | End the brainstorm. The chair writes a summary, and it goes into a file above the whole discussion. `/finish nosummary` skips the summary |
+| `/terminate` | End the brainstorm without a summary or a file. The models stop at once, their tabs close, and so does the board. The chat stays in the list, and can be resumed or removed |
 | `/round 3` | Go to the start of round 3. `/round list` shows them all, and goes back to the end |
 | `/role codex Doubt everything` | Give one model a role for this brainstorm, before the first topic or later. It counts from the model's next turn. `/role codex default` goes back to the config's, and `/role` shows them all |
 | `/rename New title` | Change the title, for instance when the first message was long. The discussion isn't affected |
@@ -39,7 +40,7 @@ brainstorm rename ID Title   # change a session's title
 brainstorm kill ID           # end a running session, or remove one that isn't running
 ```
 
-- **A running session:** its models stop and their tabs close. No summary or file is written, unlike with `/finish`. The chat is kept, and `brainstorm --session ID` still resumes it, with models that start again and read it first.
+- **A running session:** its models stop and their tabs close. No summary or file is written, as with `/terminate` on the board. The chat is kept, and `brainstorm --session ID` still resumes it, with models that start again and read it first.
 - **A stopped, killed or finished one:** it is removed for good, with its chat and any tabs still open. A file that `/finish` saved stays. If the chat isn't in a saved file, `kill` asks first; `--yes` skips that.
 
 `kill` takes several IDs. These commands refuse to run from a model's tab.

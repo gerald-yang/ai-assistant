@@ -29,12 +29,14 @@ const COMMANDS = {
   "/next": ["/next"],
   "/finish": ["/finish", { summary: true }],
   "/finish nosummary": ["/finish", { summary: false }],
+  "/terminate": ["/kill"],
 };
 const HELP = {
   "/stop": "stop everyone; nobody goes on until you speak",
   "/next": "don't wait any longer: end this round, or start another",
   "/chair": "/chair Do this: only the chair is woken, for instance to make the changes you agreed on",
   "/finish": "end the brainstorm: the chair's summary and the whole chat go into a file; /finish nosummary skips the summary",
+  "/terminate": "end the brainstorm without a summary or a file; its chat can still be resumed",
   "/round": "/round 3 goes to the start of round 3; /round list shows them all",
   "/role": "/role codex Doubt everything: codex's role from its next turn on; /role codex default undoes it; "
     + "/role shows all roles",
@@ -152,6 +154,7 @@ const board = {
   session: null,
   last: 0,
   stream: null,
+  ending: false, // by /terminate from this page, so the stream is about to end
   timer: null,
   pinned: true, // at the newest message, and staying there
   rounds: [], // each one's number, its heading in the chat and its button in the list
@@ -219,6 +222,7 @@ const board = {
   },
 
   follow(path) {
+    this.ending = false;
     const stream = this.stream = new EventSource(`/api/v1${path}/events?after=${this.last}`);
     let batch = [];
     stream.addEventListener("entry", (event) => {
@@ -239,8 +243,9 @@ const board = {
       batch = [];
       stream.close();
       this.stream = null;
-      this.timer = setTimeout(() => this.load(), this.session?.state === "finished" ? 300 : RETRY);
-      if (this.session?.state !== "finished") this.lost(false);
+      const ended = this.ending || this.session?.state === "finished";
+      this.timer = setTimeout(() => this.load(), ended ? 300 : RETRY);
+      if (!ended) this.lost(false);
     };
   },
 
@@ -393,6 +398,7 @@ const board = {
   async act(path, body, method) {
     const id = this.id;
     this.trouble("");
+    if (path === "/kill") this.ending = true;
     try {
       const answer = await post(`${this.path}${path}`, body, method);
       // The stream says the same, but may be on its way back.
@@ -400,6 +406,7 @@ const board = {
       return true;
     } catch (error) {
       if (this.id === id) {
+        this.ending = false;
         this.trouble(error instanceof Refused ? error.message : "The server isn't answering. Try again.");
       }
       return false;

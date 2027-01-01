@@ -3,8 +3,10 @@
     ~/.local/share/brainstorm/venv/bin/python -m unittest discover -s brainstorm/tests
 """
 
+import contextlib
 import fcntl
 import importlib.util
+import io
 import json
 import os
 import pty
@@ -54,7 +56,7 @@ class StubClient:
         self.methods = []
         self.followed = []
         self.down = False
-        self.refuse = None
+        self.refuse = self.answer = None
         self.stored = snapshot()
         self.entries = []
 
@@ -77,6 +79,7 @@ class StubClient:
         self.methods.append(method)
         if self.refuse:
             raise BoardError(self.refuse)
+        return self.answer
 
 
 class BoardTest(unittest.IsolatedAsyncioTestCase):
@@ -137,7 +140,7 @@ class BoardTest(unittest.IsolatedAsyncioTestCase):
             ("/stop", None)])
 
     async def test_mistyped_commands_are_not_sent(self):
-        for text in ("/stopp", "/stop now", "/finish now", "/summarize"):
+        for text in ("/stopp", "/stop now", "/finish now", "/terminate now", "/summarize"):
             self.app.query_one(board.Prompt).clear()
             await self.type(text)
             self.assertEqual(self.app.query_one(board.Prompt).text, text)
@@ -492,6 +495,20 @@ class BoardTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("chair ♛  final summary", self.text())
         self.assertEqual([self.app.color(n) for n in ("codex", "agy", "chair")], ["cyan", "magenta", board.CHAIR])
 
+    async def test_terminate_closes_the_board(self):
+        await self.show(entry(1, "human", "hi"), state="discussing", phase="seats")
+        self.client.refuse = "session s1 is finished already"
+        with mock.patch.object(self.app, "exit") as left:
+            await self.type("/terminate")
+            await self.until(lambda: any("finished already" in n.message for n in self.app._notifications))
+            left.assert_not_called()
+            self.client.refuse = None
+            self.client.answer = {**snapshot(), "running": False, "state": "killed"}
+            await self.type("/terminate")
+            await self.until(lambda: left.called)
+        left.assert_called_once_with(self.client.answer)
+        self.assertEqual(self.client.calls, [("/kill", None)] * 2)
+
     async def test_follows_the_end_unless_scrolled_back(self):
         await self.show(*(entry(n, "codex", f"message {n}") for n in range(1, 40)))
         log = self.app.log_view
@@ -582,6 +599,20 @@ class Starting(unittest.TestCase):
                 names.append(client.server_name())
         self.assertEqual(names[0], "brainstorm-server")
         self.assertEqual(len(set(names)), 3)
+
+    def test_what_is_left_after_the_board(self):
+        for state, said in (("finished", "Saved to /x/hi.md"), ("waiting", "still open"),
+                            ("killed", "Terminated, without a file.")):
+            left = {"id": "s1", "topic": "hi", "running": False, "state": state, "file": "/x/hi.md"}
+            ended = state == "killed"  # by /terminate, which says so as the board closes
+            with mock.patch.object(board, "Client"), mock.patch.object(board, "name_tab"), \
+                    mock.patch.object(board, "Board") as shown, \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                shown.return_value.session = {**left, "state": "waiting"} if ended else left
+                shown.return_value.run.return_value = left if ended else None
+                board.open_board()
+            self.assertIn(said, out.getvalue())
+            self.assertEqual("brainstorm --session" in out.getvalue(), state != "finished")
 
     def test_own_space(self):
         answer = subprocess.CompletedProcess([], 0, '{"labels": {"herdr.space": "sp1"}}', "")
